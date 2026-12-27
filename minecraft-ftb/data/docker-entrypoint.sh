@@ -202,6 +202,13 @@ if [ "$(id -u)" = "0" ]; then
     exec setpriv --reuid=minecraft --regid=minecraft --init-groups "$0" "$@"
 fi
 
+# A start script can run Java as the child of a shell, so the stop signal has to go to the whole process group. SIGTERM
+# becomes SIGINT, because a shell waits for Java after SIGINT and ends at once on SIGTERM, before the server has saved.
+# dumb-init starts after the change of the user, because `root` may lack the capability to signal another user.
+if [ "$(cat "/proc/${PPID}/comm" 2> /dev/null)" != "dumb-init" ]; then
+    exec dumb-init --rewrite 15:2 -- "$0" "$@"
+fi
+
 if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.sh" ]; then
     check_tty
     check_environment
