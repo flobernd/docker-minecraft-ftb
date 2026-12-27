@@ -138,6 +138,28 @@ query_version_name() {
     echo "${result}"
 }
 
+# Sets 'local_pack_id' and 'local_version_id', which are '0' without an installed modpack.
+read_local_ids() {
+    local manifest="/var/lib/minecraft/.manifest.json"
+    local filter=".id, .versionId"
+
+    if [ ! -f "${manifest}" ]; then
+        manifest="/var/lib/minecraft/version.json"
+        filter=".parent, .id"
+    fi
+
+    if [ ! -f "${manifest}" ]; then
+        local_pack_id=0
+        local_version_id=0
+        return 0
+    fi
+
+    if ! { read -r local_pack_id && read -r local_version_id; } < <(jq "${filter} | numbers" "${manifest}"); then
+        echoerr "A modpack is already installed, but the '.manifest.json' or 'version.json' could not be parsed."
+        return 1
+    fi
+}
+
 # $1 = modpack id
 # $2 = modpack version id
 get_and_run_installer() {
@@ -244,37 +266,17 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     check_tty
     check_environment
 
-    manifest_found=false
-    local_pack_id=0
-    local_version_id=0
     target_pack_id="${FTB_MODPACK_ID}"
     target_version_id="${FTB_MODPACK_VERSION_ID:=0}"
 
     # Parse local modpack info
 
-    if [ -f /var/lib/minecraft/version.json ]; then
-        local_pack_id=$(jq '.parent' /var/lib/minecraft/version.json)
-        local_version_id=$(jq '.id' /var/lib/minecraft/version.json)
-        manifest_found=true
-    fi
+    read_local_ids
 
-    if [ -f /var/lib/minecraft/.manifest.json ]; then
-        local_pack_id=$(jq '.id' /var/lib/minecraft/.manifest.json)
-        local_version_id=$(jq '.versionId' /var/lib/minecraft/.manifest.json)
-        manifest_found=true
-    fi
-
-    if [ $manifest_found = true ]; then
-        if [ -z "${local_pack_id}" ] || [ -z "${local_version_id}" ]; then
-            echoerr "A modpack is already installed, but the '.manifest.json' or 'version.json' could not be parsed."
-            exit 1
-        fi
-
-        if [ "${local_pack_id}" -ne "${target_pack_id}" ]; then
-            echoerr "A modpack is already installed, but the modpack id [${ansi_g}${local_pack_id}${ansi_rst}] does not " \
-                    "match the configured modpack id [${ansi_g}${target_pack_id}${ansi_rst}]."
-            exit 1
-        fi
+    if [ "${local_pack_id}" != 0 ] && [ "${local_pack_id}" != "${target_pack_id}" ]; then
+        echoerr "A modpack is already installed, but the modpack id [${ansi_g}${local_pack_id}${ansi_rst}] does not " \
+                "match the configured modpack id [${ansi_g}${target_pack_id}${ansi_rst}]."
+        exit 1
     fi
 
     # Fetch modpack info
