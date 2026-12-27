@@ -117,16 +117,25 @@ Default: `0`.
 
 Optional, user-defined JVM arguments.
 
+The container adds them to the arguments of the modpack, and they win where both set the same option. This works with
+each modpack. The container changes no file for it, so the values of the modpack apply again when you remove the option.
+
 Use the `-Xms` switch to configure the minimum amount of memory used by the JVM. `-Xms1G` sets the minimum amount of memory to 1 GB.
 The `M` suffix can be used to specify the amount of memory in megabytes instead of gigabytes.
 
-Use the `-Xmx` switch to configure the maximum amount of memory used by the JVM. `-Xms4G` sets the maximum amount of memory to 4 GB.
+Use the `-Xmx` switch to configure the maximum amount of memory used by the JVM. `-Xmx4G` sets the maximum amount of memory to 4 GB.
 The `M` suffix can be used to specify the amount of memory in megabytes instead of gigabytes.
 
-To specify multiple arguments, combine them with spaces: `-Xms1G -Xmx4G`.
+To specify multiple arguments, combine them with spaces: `-Xms1G -Xmx4G`. Put quotes around a value that contains a
+space: `-Dname="My Server"`.
 
-> [!WARNING]
-> Using this option causes the `user_jvm_args.txt` file to be overwritten when the container is started.
+> [!NOTE]
+> Java gets the arguments through the environment variable `_JAVA_OPTIONS` and prints them at the start of the server
+> (`Picked up _JAVA_OPTIONS: ...`). This variable has a few limits:
+>
+> - `-Xss` applies to each thread except the main thread of the server.
+> - An option such as `--add-opens` needs an `=` before its value: `--add-opens=java.base/java.lang=ALL-UNNAMED`.
+> - Options of the `java` command itself, such as `-server` or `@file`, stop the server with `Unrecognized option`.
 
 Default: *none*
 
