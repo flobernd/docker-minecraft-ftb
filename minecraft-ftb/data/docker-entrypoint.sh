@@ -90,17 +90,9 @@ fetch_modpack_info() {
 }
 
 # $1 = modpack info JSON payload
-# rt = latest modpack version id
+# rt = id of the latest public release, or '0' without one
 query_latest_version_id() {
-    # shellcheck disable=SC2155
-    local result=$(echo "$1" | jq -r '[.versions | sort_by(.updated) | reverse | .[] | select((.type | ascii_downcase == "release") and .private == false) | .id][0]')
-
-    if [ -z "${result}" ]; then
-        echoerr "The selected modpack does not have a public release."
-        return 1
-    fi
-
-    echo "${result}"
+    echo "$1" | jq '[.versions[] | select((.type | ascii_downcase) == "release" and .private == false) | .id] | max // 0'
 }
 
 # $1 = modpack info JSON payload
@@ -259,6 +251,12 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
         exit 1
     fi
 
+    # Without a pinned version, an installed modpack keeps its version. From here on, '0' asks for the latest release.
+
+    if [ "${target_version_id}" == 0 ] && [ "${AUTO_UPDATE}" != 1 ]; then
+        target_version_id="${local_version_id}"
+    fi
+
     # Fetch modpack info
 
     if ! modpack_info=$(fetch_modpack_info "${target_pack_id}"); then
@@ -270,18 +268,17 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     echo -e "Selected modpack $(format_label "${modpack_name}" "${target_pack_id}")"
 
-    # Query latest version
-
-    latest_version_id=$(query_latest_version_id "${modpack_info}")
-    latest_version_name=$(query_version_name "${modpack_info}" "${latest_version_id}")
-
     # Determine target version
 
+    latest_version_id=$(query_latest_version_id "${modpack_info}")
+
     if [ "${target_version_id}" == 0 ]; then
-        if [ "${local_pack_id}" -eq 0 ] || [ "${AUTO_UPDATE}" == 1 ]; then
-            target_version_id=${latest_version_id}
-        else
-            target_version_id=${local_version_id}
+        # The installed version can be newer than the latest release, as a beta or as a release that FTB withdrew.
+        target_version_id=$((latest_version_id > local_version_id ? latest_version_id : local_version_id))
+
+        if [ "${target_version_id}" == 0 ]; then
+            echoerr "The selected modpack does not have a public release."
+            exit 1
         fi
     fi
 
@@ -322,6 +319,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # Show info, if a newer version is available
 
     if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
+        latest_version_name=$(query_version_name "${modpack_info}" "${latest_version_id}")
+
         echoinfo "A newer version $(format_label "${latest_version_name}" "${latest_version_id}") is available."
     fi
 
