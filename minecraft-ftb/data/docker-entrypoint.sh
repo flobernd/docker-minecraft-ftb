@@ -103,6 +103,11 @@ query_version_name() {
     local result
     result=$(echo "$1" | jq -r --arg id "$2" '.versions[] | select((.id | tostring) == $id) | .name')
 
+    # A name only serves the log, so an installed version that the API dropped from its list still starts.
+    if [ -z "${result}" ] && [ "$2" = "${local_version_id}" ]; then
+        result="unknown"
+    fi
+
     if [ -z "${result}" ]; then
         echoerr "Failed to query version info. Please check if the modpack version id [${ansi_g}$2${ansi_rst}] is correct."
         return 1
