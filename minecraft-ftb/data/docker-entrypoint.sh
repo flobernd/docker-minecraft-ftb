@@ -27,20 +27,8 @@ format_label() {
 }
 
 check_environment() {
-    local mandatory=(
-        "FTB_MODPACK_ID"
-    )
-
-    local missing=false
-    for value in "${mandatory[@]}"
-    do
-        if [ -z "${!value}" ]; then
-            missing=true
-            echoerr "Missing mandatory environment variable: '${ansi_b}${value}${ansi_rst}'"
-        fi
-    done
-
-    if [ "${missing}" = true ]; then
+    if [ -z "${FTB_MODPACK_ID}" ]; then
+        echoerr "Missing mandatory environment variable: '${ansi_b}FTB_MODPACK_ID${ansi_rst}'"
         return 1
     fi
 }
@@ -97,16 +85,8 @@ setup_minecraft_directory() {
 # $1 = modpack id
 # rt = modpack info JSON payload
 fetch_modpack_info() {
-    local response
-    response=$(curl --fail --connect-timeout 30 --max-time 30 --retry 3 --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1")
-
-    if [ -z "${response}" ] || [ "$(echo "${response}" | jq -r '.status')" != "success" ]; then
-        echoerr "Failed to fetch modpack info. Please check if the modpack id [${ansi_g}$1${ansi_rst}] is correct."
-        echoerr "$(echo "${response}" | jq -r '.message')"
-        return 1
-    fi
-
-    echo "${response}"
+    curl --fail --connect-timeout 30 --max-time 30 --retry 3 --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1" \
+        | jq --exit-status 'select(.status == "success")'
 }
 
 # $1 = modpack info JSON payload
@@ -281,7 +261,11 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Fetch modpack info
 
-    modpack_info=$(fetch_modpack_info "${target_pack_id}")
+    if ! modpack_info=$(fetch_modpack_info "${target_pack_id}"); then
+        echoerr "Failed to fetch modpack info. Please check the modpack id [${ansi_g}${target_pack_id}${ansi_rst}] and the network connection."
+        exit 1
+    fi
+
     modpack_name=$(echo "${modpack_info}" | jq -r '.name')
 
     echo -e "Selected modpack $(format_label "${modpack_name}" "${target_pack_id}")"
