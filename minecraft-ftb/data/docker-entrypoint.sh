@@ -445,7 +445,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Accept Mojang EULA
 
-    if [ ! -f eula.txt ] && [ "${ACCEPT_MOJANG_EULA:=0}" == 1 ]; then
+    # The server writes `eula=false` on a start without the option, and some modpacks ship a file that says the same.
+    if [ "${ACCEPT_MOJANG_EULA:=0}" == 1 ] && ! grep -qs '^eula=true' eula.txt; then
         printf "eula=true\n" > eula.txt
     fi
 

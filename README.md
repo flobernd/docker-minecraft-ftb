@@ -106,10 +106,11 @@ Default: Latest version of the configured modpack.
 
 ### `ACCEPT_MOJANG_EULA`
 
-Set `1` to automatically agree to the [Mojang EULA](https://account.mojang.com/documents/minecraft_eula).
+Set `1` to automatically agree to the [Mojang EULA](https://www.minecraft.net/en-us/eula).
 
-This option enables unattended installation. Otherwise, an interactive session must be used to accept the EULA after installation, or the
-`eula.txt` must be edited manually and the container restarted.
+This option enables unattended installation. Without it, the server writes `eula.txt` on its first start and exits, and
+a restart policy such as `unless-stopped` repeats that. To accept the EULA later, set this option to `1` and recreate
+the container, or change `eula.txt` in the volume to `eula=true` as root and start the container again.
 
 Default: `0`.
 
