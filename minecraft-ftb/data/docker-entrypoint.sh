@@ -211,8 +211,6 @@ update_user_jvm_args() {
 }
 
 if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.sh" ]; then
-    touch /tmp/.server-installing
-
     check_tty
     check_environment
     setup_minecraft_user
@@ -358,8 +356,6 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     echo -e "Starting modpack '${ansi_b}${modpack_name}${ansi_rst}' [${ansi_g}${target_pack_id}${ansi_rst}]" \
             "version '${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}]"
-
-    rm -f /tmp/.server-installing
 fi
 
 if [ "$(id -u)" = "0" ]; then
