@@ -1,0 +1,38 @@
+#!/bin/bash
+
+# Stands in for curl inside the container and answers for the FTB API from the folder /stub.
+
+for argument in "$@"
+do
+    case "${argument}" in
+        https://*) url="${argument}" ;;
+    esac
+    if [ "${previous:-}" = "-o" ]; then
+        output="${argument}"
+    fi
+    previous="${argument}"
+done
+
+if [ -f /stub/offline ]; then
+    echo "curl: (6) Could not resolve host: api.feed-the-beast.com" 1>&2
+    exit 6
+fi
+
+case "${url}" in
+    "https://api.feed-the-beast.com/v1/modpacks/public/modpack/1/"*"/server/$([ "$(uname -m)" = "x86_64" ] || echo "arm/")linux")
+        if [ -f /stub/installer-error.json ]; then
+            cp /stub/installer-error.json "${output}"
+            printf "application/json"
+        else
+            cp /stub/installer "${output}"
+            printf "application/octet-stream"
+        fi
+        ;;
+    "https://api.feed-the-beast.com/v1/modpacks/public/modpack/1")
+        cat /stub/pack.json
+        ;;
+    *)
+        echo "curl: (22) The requested URL returned error: 404" 1>&2
+        exit 22
+        ;;
+esac

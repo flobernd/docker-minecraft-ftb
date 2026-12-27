@@ -1,0 +1,5 @@
+# The start script of Forge since Minecraft 1.17 and of NeoForge.
+
+printf '%s\n' -Xmx6144M -XX:+UnlockDiagnosticVMOptions -XX:-UseBASE64Intrinsics > user_jvm_args.txt
+printf '#!/usr/bin/env sh\n"jre/21/bin/java" @user_jvm_args.txt @libraries/unix_args.txt nogui "$@"\n' > run.sh
+chmod 0744 run.sh
