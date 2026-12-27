@@ -88,11 +88,35 @@ jobs:
           retention-days: 1
 
   test:
-    name: Test
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
 
     needs: build
     timeout-minutes: 90
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The start script of a server depends on its mod loader, so each kind of loader has a modpack here.
+        include:
+          - name: Fabric
+            test: start-and-stop.sh
+            args: '109'
+          - name: Forge 1.7
+            test: start-and-stop.sh
+            args: '23'
+          - name: Forge 1.18
+            test: start-and-stop.sh
+            args: '100'
+          - name: NeoForge 1.21
+            test: start-and-stop.sh
+            args: '126'
+          - name: NeoForge 26
+            test: start-and-stop.sh
+            args: '135'
+          - name: Version changes
+            test: change-version.sh
+            args: 126 100172 100236
 
     steps:
       - name: Checkout
@@ -108,4 +132,4 @@ jobs:
         run: docker load -i /tmp/image.tar
 
       - name: Test
-        run: ./minecraft-ftb/test/integration/change-version.sh "${IMAGE_NAME}:test" 126 100172 100236
+        run: ./minecraft-ftb/test/integration/${{ matrix.test }} "${IMAGE_NAME}:test" ${{ matrix.args }}
