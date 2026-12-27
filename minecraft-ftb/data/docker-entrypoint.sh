@@ -171,28 +171,39 @@ repair_manifest() {
     mv "${manifest}.new" "${manifest}"
 }
 
-# Sets 'local_pack_id' and 'local_version_id', which are '0' without an installed modpack.
-read_local_ids() {
+# Images before v1.3.4 used an installer that kept its manifest in `version.json`. The FTB installer only reads
+# `.manifest.json`, and without it an upgrade leaves each old mod next to the new one.
+convert_version_json() {
+    local source="/var/lib/minecraft/version.json"
     local manifest="/var/lib/minecraft/.manifest.json"
-    local filter=".id, (.installedVersionId // .versionId)"
 
-    if [ ! -f "${manifest}" ]; then
-        manifest="/var/lib/minecraft/version.json"
-        filter=".parent, .id"
-    fi
-
-    if [ -f "${manifest}" ] &&
-       { read -r local_pack_id && read -r local_version_id; } < <(jq "${filter} | numbers" "${manifest}"); then
+    # Some modpacks ship a `version.json` of their own, which has no ids.
+    if [ -f "${manifest}" ] || ! jq --exit-status '(.parent | numbers) and (.id | numbers)' "${source}" > /dev/null 2>&1; then
         return 0
     fi
 
-    local_pack_id=0
-    local_version_id=0
+    jq '{
+        id: .parent,
+        versionId: .id,
+        files: [.files[] | select(.clientonly | not) | {name, path, hash: .sha1}]
+    }' "${source}" > "${manifest}.new"
 
-    # An unfinished first install can hold the `version.json` that some modpacks ship, which has no ids.
-    if [ -f /var/lib/minecraft/.manifest.json ] || { [ -f "${manifest}" ] && [ -z "$(list_unfinished_versions)" ]; }; then
-        echoerr "A modpack is already installed, but the '.manifest.json' or 'version.json' could not be parsed."
-        echoerr "Restore a backup, or delete the file, set 'FTB_MODPACK_VERSION_ID' to the installed version and 'FORCE_REINSTALL' to '1', and retry."
+    # An installer that is newer than the manifest marks an installation that did not finish.
+    touch --reference "${source}" "${manifest}.new"
+    mv "${manifest}.new" "${manifest}"
+}
+
+# Sets 'local_pack_id' and 'local_version_id', which are '0' without an installed modpack.
+read_local_ids() {
+    local manifest="/var/lib/minecraft/.manifest.json"
+
+    if [ ! -f "${manifest}" ]; then
+        local_pack_id=0
+        local_version_id=0
+    elif ! { read -r local_pack_id && read -r local_version_id; } \
+        < <(jq ".id, (.installedVersionId // .versionId) | numbers" "${manifest}"); then
+        echoerr "A modpack is already installed, but its '.manifest.json' could not be parsed."
+        echoerr "Restore a backup into an empty folder. Without a backup, delete the file, set 'FTB_MODPACK_VERSION_ID' to the installed version and 'FORCE_REINSTALL' to '1', and retry."
         return 1
     fi
 }
@@ -326,6 +337,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Parse local modpack info
 
+    convert_version_json
     read_local_ids
 
     if [ "${local_pack_id}" != 0 ] && [ "${local_pack_id}" != "${target_pack_id}" ]; then
@@ -344,8 +356,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     if [ "${local_version_id}" == 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
         needs_install=true
     # The installer deletes the files that change before it downloads the new ones, and a server without some of its mods
-    # can damage the world. The installer before v1.3.4 left no manifest of this name and deleted no files of the server.
-    elif [ -f /var/lib/minecraft/.manifest.json ] && [ -n "$(list_unfinished_versions)" ]; then
+    # can damage the world.
+    elif [ -n "$(list_unfinished_versions)" ]; then
         needs_install=true
     fi
 
