@@ -83,9 +83,10 @@ setup_minecraft_directory() {
 }
 
 # $1 = modpack id
+# $2 = number of retries
 # rt = modpack info JSON payload
 fetch_modpack_info() {
-    curl --fail --connect-timeout 30 --max-time 30 --retry 3 --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1" \
+    curl --fail --connect-timeout 30 --max-time 30 --retry "$2" --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1" \
         | jq --exit-status 'select(.status == "success")'
 }
 
@@ -169,7 +170,8 @@ get_and_run_installer() {
 
     # Install- or update the modpack
     "${pack_installer}" --auto --force
-    rm "${pack_installer}"
+    # A failed run for another version can have left its file behind as well.
+    rm "/var/lib/minecraft/serverinstall_${1}_"*
 }
 
 locate_start_script() {
@@ -265,72 +267,98 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
         target_version_id="${local_version_id}"
     fi
 
-    # Fetch modpack info
-
-    if ! modpack_info=$(fetch_modpack_info "${target_pack_id}"); then
-        echoerr "Failed to fetch modpack info. Please check the modpack id [${ansi_g}${target_pack_id}${ansi_rst}] and the network connection."
-        exit 1
+    needs_install=false
+    if [ "${local_pack_id}" == 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
+        needs_install=true
     fi
-
-    modpack_name=$(echo "${modpack_info}" | jq -r '.name')
-
-    echo -e "Selected modpack $(format_label "${modpack_name}" "${target_pack_id}")"
-
-    # Determine target version
-
-    latest_version_id=$(query_latest_version_id "${modpack_info}")
-
-    if [ "${target_version_id}" == 0 ]; then
-        # The installed version can be newer than the latest release, as a beta or as a release that FTB withdrew.
-        target_version_id=$((latest_version_id > local_version_id ? latest_version_id : local_version_id))
-
-        if [ "${target_version_id}" == 0 ]; then
-            echoerr "The selected modpack does not have a public release."
-            exit 1
-        fi
-    fi
-
-    target_version_name=$(query_version_name "${modpack_info}" "${target_version_id}")
 
     restore_user_jvm_args_file
 
-    # Install or upgrade modpack
+    # Fetch modpack info
 
-    if [ "${local_pack_id}" -eq 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
-        echo -e "Installing modpack version $(format_label "${target_version_name}" "${target_version_id}")"
+    needs_api=true
+    retries=3
+    if [ "${needs_install}" = false ] && [ "${target_version_id}" == "${local_version_id}" ]; then
+        # The answer only adds names and a hint to the log, which is not worth a longer wait.
+        needs_api=false
+        retries=0
+    elif [ "${needs_install}" = false ] && [ "${target_version_id}" == 0 ] && ! has_leftover_installer; then
+        # A failed update can leave a part of the mods missing, and a server without them can damage the world. So a leftover
+        # installer asks for another run of the update first.
+        needs_api=false
+    fi
 
-        # The installer is only downloaded after this check, so its leftover marks files of an earlier try.
-        if [ "${FORCE_REINSTALL}" != 1 ] && [ -n "$(ls -A .)" ] && ! has_leftover_installer; then
-            echoerr "The destination directory is not empty. Installing the modpack could lead to data loss."
-            echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
+    if ! modpack_info=$(fetch_modpack_info "${target_pack_id}" "${retries}"); then
+        if [ "${needs_api}" = true ]; then
+            echoerr "Failed to fetch modpack info. Please check the modpack id [${ansi_g}${target_pack_id}${ansi_rst}] and the network connection."
             exit 1
         fi
 
-        get_and_run_installer "${target_pack_id}" "${target_version_id}"
-    elif [ "${target_version_id}" -lt "${local_version_id}" ]; then
-        local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
+        echoinfo "Failed to fetch modpack info. The installed version starts without a check for updates."
 
-        echoerr "Detected downgrade from version " \
-                "$(format_label "${local_version_name}" "${local_version_id}") to" \
-                "$(format_label "${target_version_name}" "${target_version_id}")."
-        echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
-        exit 1
-    elif [ "${target_version_id}" -gt "${local_version_id}" ]; then
-        local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
+        modpack_label="[${ansi_g}${target_pack_id}${ansi_rst}]"
+        target_version_label="[${ansi_g}${local_version_id}${ansi_rst}]"
+    else
+        modpack_name=$(echo "${modpack_info}" | jq -r '.name')
+        modpack_label=$(format_label "${modpack_name}" "${target_pack_id}")
 
-        echo -e "Upgrading modpack from version " \
-                "$(format_label "${local_version_name}" "${local_version_id}") to" \
-                "$(format_label "${target_version_name}" "${target_version_id}")."
+        echo -e "Selected modpack ${modpack_label}"
 
-        get_and_run_installer "${target_pack_id}" "${target_version_id}"
-    fi
+        # Determine target version
 
-    # Show info, if a newer version is available
+        latest_version_id=$(query_latest_version_id "${modpack_info}")
 
-    if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
-        latest_version_name=$(query_version_name "${modpack_info}" "${latest_version_id}")
+        if [ "${target_version_id}" == 0 ]; then
+            # The installed version can be newer than the latest release, as a beta or as a release that FTB withdrew.
+            target_version_id=$((latest_version_id > local_version_id ? latest_version_id : local_version_id))
 
-        echoinfo "A newer version $(format_label "${latest_version_name}" "${latest_version_id}") is available."
+            if [ "${target_version_id}" == 0 ]; then
+                echoerr "The selected modpack does not have a public release."
+                exit 1
+            fi
+        fi
+
+        target_version_name=$(query_version_name "${modpack_info}" "${target_version_id}")
+        target_version_label=$(format_label "${target_version_name}" "${target_version_id}")
+
+        # Install or upgrade modpack
+
+        if [ "${needs_install}" = true ]; then
+            echo -e "Installing modpack version ${target_version_label}"
+
+            # The installer is only downloaded after this check, so its leftover marks files of an earlier try.
+            if [ "${FORCE_REINSTALL}" != 1 ] && [ -n "$(ls -A .)" ] && ! has_leftover_installer; then
+                echoerr "The destination directory is not empty. Installing the modpack could lead to data loss."
+                echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
+                exit 1
+            fi
+
+            get_and_run_installer "${target_pack_id}" "${target_version_id}"
+        elif [ "${target_version_id}" -lt "${local_version_id}" ]; then
+            local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
+
+            echoerr "Detected downgrade from version " \
+                    "$(format_label "${local_version_name}" "${local_version_id}") to" \
+                    "${target_version_label}."
+            echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
+            exit 1
+        elif [ "${target_version_id}" -gt "${local_version_id}" ]; then
+            local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
+
+            echo -e "Upgrading modpack from version " \
+                    "$(format_label "${local_version_name}" "${local_version_id}") to" \
+                    "${target_version_label}."
+
+            get_and_run_installer "${target_pack_id}" "${target_version_id}"
+        fi
+
+        # Show info, if a newer version is available
+
+        if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
+            latest_version_name=$(query_version_name "${modpack_info}" "${latest_version_id}")
+
+            echoinfo "A newer version $(format_label "${latest_version_name}" "${latest_version_id}") is available."
+        fi
     fi
 
     # Accept Mojang EULA
@@ -359,8 +387,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # The installer starts Java as well, for the mod loader, and must not get the arguments of the server.
     export_user_jvm_args "${start_script}"
 
-    echo -e "Starting modpack $(format_label "${modpack_name}" "${target_pack_id}")" \
-            "version $(format_label "${target_version_name}" "${target_version_id}")"
+    echo -e "Starting modpack ${modpack_label} version ${target_version_label}"
 fi
 
 exec "$@"
