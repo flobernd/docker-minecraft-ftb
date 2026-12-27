@@ -175,9 +175,6 @@ get_and_run_installer() {
     "${pack_installer}" --auto --force
     rm "${pack_installer}"
 
-    # Patch start script
-    patch_start_script || return $?
-
     # Adjust permissions for files in 'minecraft' directory
     if [ "$(id -u)" = "0" ]; then
         find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown minecraft:minecraft {} +
@@ -200,37 +197,6 @@ locate_start_script() {
     echoerr "Failed to locate 'start.sh' or 'run.sh' script."
     echoerr "Please open an issue here: https://github.com/flobernd/docker-minecraft-ftb"
     return 1
-}
-
-patch_start_script() {
-    # We have to make sure the `start.sh` or `run.sh` script uses `exec` to launch the server.
-    # SIGINT and other signals would not be forwarded to the Java process otherwise.
-
-    local file
-    file=$(locate_start_script) || return $?
-
-    local regex='^("jre/.+/bin/java" .+ nogui.*)$'
-    local output=""
-    local success=false
-
-    while IFS="" read -r line || [ -n "${line}" ]
-    do
-        if [[ $line =~ $regex ]]; then
-            output+="exec "
-            success=true
-        fi
-
-        output+="${line}\n"
-    done < "${file}"
-
-    if [ "${success}" != true ]; then
-        echoerr "Failed to patch 'start.sh' or 'run.sh' script."
-        echoerr "Please open an issue here: https://github.com/flobernd/docker-minecraft-ftb"
-        return 1
-    fi
-
-    # shellcheck disable=SC2059
-    printf '%b' "${output}" > "${file}"
 }
 
 update_user_jvm_args() {
