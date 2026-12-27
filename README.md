@@ -56,10 +56,9 @@ services:
 
 ## Custom Mods and Configs
 
-An upgrade replaces each file of the modpack that changed in the new version, and a reinstallation of the same version
-replaces all of them. To keep your own mods and config files, put them into a folder and mount it at `/overlay`. On each
-start, the container copies the files from there into the server folder `/var/lib/minecraft`, after it installed or
-upgraded the modpack.
+Upgrades and reinstallations replace files of the modpack (see [Upgrades and Backups](#upgrades-and-backups)). To keep
+your own mods and config files, put them into a folder and mount it at `/overlay`. On each start, the container copies
+the files from there into the server folder `/var/lib/minecraft`, after it installed or upgraded the modpack.
 
 The folder has the same structure as the server folder. For example, `/overlay/mods/mymod-1.0.jar` ends up as
 `/var/lib/minecraft/mods/mymod-1.0.jar`. The internal `minecraft` user has to be able to read the files (see
@@ -91,8 +90,22 @@ services:
 ### Modpack Upgrades
 
 A file from `/overlay` replaces the file of the modpack at the same path, also after an upgrade. Files with different
-names stay next to each other, so check your mods after an upgrade. When the server finds two versions of the same mod,
-it stops or loads the newest one, depending on the mod loader.
+names stay next to each other, so check your mods after an upgrade.
+
+### Replacing Mods
+
+Most mods have their version in the file name, so your version of a mod ends up next to the one of the modpack. With
+both in place, old versions of Forge do not start, and the other mod loaders use the newer one. To leave out the version
+of the modpack, name its file in `/overlay/remove.txt`:
+
+```text
+# One file per line, relative to the server folder. A star stands for any text.
+mods/mymod-*.jar
+```
+
+Each start removes the matching files and then copies your own, so a pattern with a star also covers the version that the
+next upgrade of the modpack brings. To get a file of the modpack back, delete its line and reinstall the modpack as
+described below.
 
 ### Removing Files
 
@@ -104,11 +117,12 @@ version, because a change of the version only downloads the files that differ be
 
 If the folder is empty or not mounted, the start changes nothing and the copied files stay. Docker creates an empty
 folder when the source of a bind mount does not exist, and a server that starts without its mods deletes their blocks
-from the world. To remove the last file, delete it from the server folder as well.
+from the world. To remove the last file, name it in `/overlay/remove.txt`.
 
 > [!WARNING]
 > Do not put files into the folder that the server changes itself, such as the world, `ops.json` or `whitelist.json`.
-> Each start overwrites them with your copy, and the changes of the server are lost.
+> Each start overwrites them with your copy, and the changes of the server are lost. The server also stores
+> `/whitelist on` in `server.properties`. If that file is in the folder, set `white-list=true` there instead.
 
 ## Notes
 

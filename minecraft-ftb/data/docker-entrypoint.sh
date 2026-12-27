@@ -12,6 +12,7 @@ ansi_g="\e[92m"
 ansi_r="\e[31m"
 
 overlay_list="/var/lib/minecraft/.overlay-files"
+removal_list="/overlay/remove.txt"
 
 echoerr() {
     echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2
@@ -319,17 +320,26 @@ list_overlay_files() {
 
     # A Kubernetes ConfigMap mount holds links, and keeps the files behind them in folders that start with '..'.
     # A broken link has to be on the list, so that the copy fails and names it. '-type f' would skip it.
-    find -L /overlay -name '..*' -prune -o ! -type d -printf '%P\n' | sort
+    find -L /overlay -name '..*' -prune -o ! -type d ! -path "${removal_list}" -printf '%P\n' | sort
 }
 
 # rt = files of the modpack as sorted paths relative to the server folder
 list_modpack_files() {
-    # A modpack that an image before v1.3.4 installed has no such manifest until its next upgrade.
-    if [ ! -f /var/lib/minecraft/.manifest.json ]; then
+    jq -r '.files[] | "\(.path)/\(.name)" | gsub("/+"; "/") | ltrimstr("./")' /var/lib/minecraft/.manifest.json | sort
+}
+
+# rt = paths in the server folder that match a line in '/overlay/remove.txt'
+list_unwanted_files() {
+    if [ ! -f "${removal_list}" ]; then
         return 0
     fi
 
-    jq -r '.files[] | "\(.path)/\(.name)" | gsub("/+"; "/") | ltrimstr("./")' /var/lib/minecraft/.manifest.json | sort
+    local pattern
+    awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/' "${removal_list}" | while read -r pattern
+    do
+        # Many mods have brackets in their file name, so a bracket stands for itself here.
+        compgen -G "${pattern//\[/\\[}" || true
+    done
 }
 
 apply_overlay() {
@@ -338,20 +348,39 @@ apply_overlay() {
 
     # Docker creates an empty folder for a missing bind mount source. Without the mods of the user, the server would
     # delete their blocks from the world.
-    if [ -z "${overlay_files}" ]; then
+    if [ -z "${overlay_files}" ] && [ ! -f "${removal_list}" ]; then
         return 0
     fi
 
     # A copy that left the overlay goes, because it can be another version of a mod in the overlay. A path of the modpack
     # stays, because the server would lack that file, and a reinstallation can have restored it.
+    local stale_files=""
     if [ -f "${overlay_list}" ]; then
-        comm -23 "${overlay_list}" <(echo "${overlay_files}") \
-            | comm -23 - <(list_modpack_files) \
-            | xargs --delimiter '\n' rm --force --verbose --
+        stale_files=$(comm -23 "${overlay_list}" <(echo "${overlay_files}") | comm -23 - <(list_modpack_files))
     fi
+
+    # On its own line, so that a list which cannot be read stops the start.
+    local unwanted_files
+    unwanted_files=$(list_unwanted_files)
+
+    local file
+    printf '%s\n' "${stale_files}" "${unwanted_files}" \
+        | sort --unique \
+        | comm -23 - <(echo "${overlay_files}") \
+        | while IFS="" read -r file
+    do
+        # A pattern can match a folder, and a copy can have failed because a folder has the name of the file.
+        if [ -f "${file}" ]; then
+            rm --verbose -- "${file}"
+        fi
+    done
 
     # The list comes first, so that it also holds the files of a copy that fails halfway.
     echo "${overlay_files}" > "${overlay_list}"
+
+    if [ -z "${overlay_files}" ]; then
+        return 0
+    fi
 
     local files
     mapfile -t files <<< "${overlay_files}"
@@ -361,7 +390,7 @@ apply_overlay() {
 
     # Some modpacks ship a mod that replaces `server.properties` with this file on the first start of the server.
     if [ -f /overlay/server.properties ] && [ -f /var/lib/minecraft/default-server.properties ]; then
-        cp --no-preserve=mode /overlay/server.properties /var/lib/minecraft/default-server.properties
+        cp /overlay/server.properties /var/lib/minecraft/default-server.properties
     fi
 
     echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
