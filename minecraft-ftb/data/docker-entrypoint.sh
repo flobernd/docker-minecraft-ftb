@@ -36,15 +36,6 @@ check_environment() {
     fi
 }
 
-check_tty() {
-    # For some reason, the server process does not shut down gracefully, if no TTY is present ...
-
-    if [ ! -t 0 ] ; then
-        echoerr "The server process requires a TTY. Please pass the '--tty' switch (Docker) or use 'tty: true' (Docker Compose)."
-        return 1
-    fi
-}
-
 setup_minecraft_user() {
     if [ "${UID}" -eq 0 ] || [ "${GID}" -eq 0 ]; then
         echoerr "The '${ansi_b}UID${ansi_rst}' and '${ansi_b}GID${ansi_rst}' variables cannot be '0', because the server must not run as 'root'."
@@ -460,7 +451,6 @@ if [ "$(cat "/proc/${PPID}/comm" 2> /dev/null)" != "dumb-init" ]; then
 fi
 
 if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.sh" ]; then
-    check_tty
     check_environment
 
     target_pack_id="${FTB_MODPACK_ID}"
