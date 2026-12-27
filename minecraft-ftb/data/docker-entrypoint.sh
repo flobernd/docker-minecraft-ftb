@@ -359,6 +359,11 @@ apply_overlay() {
     # With the mode of a read-only source, neither the server nor the next start could write to the copy.
     (cd /overlay && cp --no-preserve=mode --parents --target-directory=/var/lib/minecraft -- "${files[@]}")
 
+    # Some modpacks ship a mod that replaces `server.properties` with this file on the first start of the server.
+    if [ -f /overlay/server.properties ] && [ -f /var/lib/minecraft/default-server.properties ]; then
+        cp --no-preserve=mode /overlay/server.properties /var/lib/minecraft/default-server.properties
+    fi
+
     echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
 }
 
