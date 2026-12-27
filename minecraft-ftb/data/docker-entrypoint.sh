@@ -19,6 +19,13 @@ echoinfo() {
     echo -e "${ansi_b}INFO:${ansi_rst} $*"
 }
 
+# $1 = name
+# $2 = id
+# rt = label for the log
+format_label() {
+    echo "'${ansi_b}$1${ansi_rst}' [${ansi_g}$2${ansi_rst}]"
+}
+
 check_environment() {
     local mandatory=(
         "FTB_MODPACK_ID"
@@ -275,7 +282,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     modpack_info=$(fetch_modpack_info "${target_pack_id}")
     modpack_name=$(echo "${modpack_info}" | jq -r '.name')
 
-    echo -e "Selected modpack '${ansi_b}${modpack_name}${ansi_rst}' [${ansi_g}${target_pack_id}${ansi_rst}]"
+    echo -e "Selected modpack $(format_label "${modpack_name}" "${target_pack_id}")"
 
     # Query latest version
 
@@ -299,7 +306,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # Install modpack
 
     if [ "${local_pack_id}" -eq 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
-        echo -e "Installing modpack version '${ansi_b}${target_version_name}${ansi_rst}' [${ansi_g}${target_version_id}${ansi_rst}]"
+        echo -e "Installing modpack version $(format_label "${target_version_name}" "${target_version_id}")"
 
         # shellcheck disable=SC2012
         if [ "${FORCE_REINSTALL}" != 1 ] && [ "$(ls -A . | wc -l)" -ne 0 ]; then
@@ -321,8 +328,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     if [ "${local_version_id}" -gt "${target_version_id}" ]; then
         echoerr "Detected downgrade from version " \
-                "'${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}] to" \
-                "'${ansi_b}${target_version_name}${ansi_rst}' [${ansi_g}${target_version_id}${ansi_rst}]."
+                "$(format_label "${local_version_name}" "${local_version_id}") to" \
+                "$(format_label "${target_version_name}" "${target_version_id}")."
         echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
         exit 1
     fi
@@ -331,8 +338,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     if [ "${local_version_id}" -lt "${target_version_id}" ]; then
         echo -e "Upgrading modpack from version " \
-                "'${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}] to" \
-                "'${ansi_b}${target_version_name}${ansi_rst}' [${ansi_g}${target_version_id}${ansi_rst}]."
+                "$(format_label "${local_version_name}" "${local_version_id}") to" \
+                "$(format_label "${target_version_name}" "${target_version_id}")."
 
         get_and_run_installer "${target_pack_id}" "${target_version_id}"
         local_version_id="${target_version_id}"
@@ -342,7 +349,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # Show info, if a newer version is available
 
     if [ "${local_version_id}" -lt "${latest_version_id}" ]; then
-        echoinfo "A newer version '${ansi_b}${latest_version_name}${ansi_rst}' [${ansi_g}${latest_version_id}${ansi_rst}] is available."
+        echoinfo "A newer version $(format_label "${latest_version_name}" "${latest_version_id}") is available."
     fi
 
     # Accept Mojang EULA
@@ -371,8 +378,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # The installer starts Java as well, for the mod loader, and must not get the arguments of the server.
     export_user_jvm_args "${start_script}"
 
-    echo -e "Starting modpack '${ansi_b}${modpack_name}${ansi_rst}' [${ansi_g}${target_pack_id}${ansi_rst}]" \
-            "version '${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}]"
+    echo -e "Starting modpack $(format_label "${modpack_name}" "${target_pack_id}")" \
+            "version $(format_label "${local_version_name}" "${local_version_id}")"
 fi
 
 exec "$@"
