@@ -12,7 +12,7 @@ ansi_g="\e[92m"
 ansi_r="\e[31m"
 
 echoerr() {
-    echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2;
+    echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2
 }
 
 echoinfo() {
@@ -86,7 +86,7 @@ setup_minecraft_directory() {
 # $2 = number of retries
 # rt = modpack info JSON payload
 fetch_modpack_info() {
-    curl --fail --connect-timeout 30 --max-time 30 --retry "$2" --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1" \
+    curl --fail --max-time 30 --retry "$2" --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1" \
         | jq --exit-status 'select(.status == "success")'
 }
 
@@ -211,8 +211,10 @@ read_local_ids() {
 # $1 = modpack id
 # $2 = modpack version id
 get_and_run_installer() {
-    # shellcheck disable=SC2155
-    local architecture="$([ "$(uname -m)" == "x86_64" ] && echo "linux" || echo "arm/linux")"
+    local architecture="linux"
+    if [ "$(uname -m)" != "x86_64" ]; then
+        architecture="arm/linux"
+    fi
 
     local pack_url="https://api.feed-the-beast.com/v1/modpacks/public/modpack/${1}/${2}/server/${architecture}"
     local pack_installer="/var/lib/minecraft/serverinstall_${1}_${2}"
@@ -344,7 +346,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     read_local_ids
 
     if [ "${local_pack_id}" != 0 ] && [ "${local_pack_id}" != "${target_pack_id}" ]; then
-        echoerr "A modpack is already installed, but the modpack id [${ansi_g}${local_pack_id}${ansi_rst}] does not " \
+        echoerr "A modpack is already installed, but the modpack id [${ansi_g}${local_pack_id}${ansi_rst}] does not" \
                 "match the configured modpack id [${ansi_g}${target_pack_id}${ansi_rst}]."
         exit 1
     fi
