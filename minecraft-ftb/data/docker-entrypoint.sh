@@ -340,6 +340,13 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # Start modpack
 
     start_script=$(locate_start_script) || exit $?
+
+    # The FTB installer writes `start.sh` without the executable bit. With `--user`, an executable script can belong to
+    # another user, and chmod would fail on it.
+    if [ ! -x "${start_script}" ]; then
+        chmod +x "${start_script}"
+    fi
+
     # Make sure to use the correct start script for the installed modpack and version
     set -- "${start_script}" "${@:2}"
 
