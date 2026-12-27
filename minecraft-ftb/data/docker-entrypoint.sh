@@ -396,16 +396,15 @@ apply_overlay() {
     echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
 }
 
-# $1 = key
-# $2 = value
-set_server_property() {
-    local file="/var/lib/minecraft/server.properties"
-
+# $1 = file
+# $2 = key
+# $3 = value
+set_property() {
     local other_lines
-    other_lines=$(sed --regexp-extended "/^\s*$1\s*[=:]/d" "${file}")
+    other_lines=$(sed --regexp-extended "/^\s*$2\s*[=:]/d" "$1")
 
     # Written in place, because a file that is a mount of its own can not be replaced.
-    printf "%s\n" "${other_lines}" "$1=$2" > "${file}"
+    printf "%s\n" "${other_lines}" "$2=$3" > "$1"
 }
 
 setup_rcon() {
@@ -413,21 +412,29 @@ setup_rcon() {
         return 0
     fi
 
-    local file="/var/lib/minecraft/server.properties"
-
-    if [ ! -f "${file}" ]; then
-        touch "${file}"
+    local files=("/var/lib/minecraft/server.properties")
+    if [ ! -f "${files[0]}" ]; then
+        touch "${files[0]}"
     fi
 
-    if ! grep --quiet '^enable-rcon=true' "${file}"; then
-        set_server_property enable-rcon true
+    # Some modpacks ship a mod that replaces `server.properties` with this file on the first start of the server.
+    if [ -f /var/lib/minecraft/default-server.properties ]; then
+        files+=("/var/lib/minecraft/default-server.properties")
     fi
 
-    if ! grep --quiet --extended-regexp '^\s*rcon\.password\s*[=:]\s*\S' "${file}"; then
-        # The password opens the console, so other users of the host must not read it.
-        chmod o= "${file}"
-        set_server_property rcon.password "$(od --address-radix=n --format=x1 --read-bytes=16 /dev/urandom | tr -d ' \n')"
-    fi
+    local file
+    for file in "${files[@]}"
+    do
+        if ! grep --quiet '^enable-rcon=true' "${file}"; then
+            set_property "${file}" enable-rcon true
+        fi
+
+        if ! grep --quiet --extended-regexp '^\s*rcon\.password\s*[=:]\s*\S' "${file}"; then
+            # The password opens the console, so other users of the host must not read it.
+            chmod o= "${file}"
+            set_property "${file}" rcon.password "$(od --address-radix=n --format=x1 --read-bytes=16 /dev/urandom | tr -d ' \n')"
+        fi
+    done
 }
 
 if [ "$(id -u)" = "0" ]; then
