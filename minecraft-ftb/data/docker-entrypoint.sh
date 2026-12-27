@@ -47,7 +47,7 @@ check_tty() {
 
 setup_minecraft_user() {
     if [ "${UID}" -eq 0 ] || [ "${GID}" -eq 0 ]; then
-        echoerr "The '${ansi_b}UID${ansi_rst}' and '${ansi_b}GID${ansi_rst}' variables can not be '0', because the server must not run as 'root'."
+        echoerr "The '${ansi_b}UID${ansi_rst}' and '${ansi_b}GID${ansi_rst}' variables cannot be '0', because the server must not run as 'root'."
         return 1
     fi
 
@@ -65,7 +65,6 @@ setup_minecraft_user() {
         useradd \
             --gid "${GID}" \
             --home-dir /var/lib/minecraft \
-            --no-create-home \
             --non-unique \
             --system \
             --uid "${UID}" \
@@ -82,7 +81,8 @@ setup_minecraft_directory() {
 
     # Backup tools read a file again when its change time is new, so files with the right owner stay untouched.
     # `-h` keeps the change inside the volume, because a link can point to a file outside of it.
-    find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown -h minecraft:minecraft {} +
+    find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown -h minecraft:minecraft {} + \
+        || echoinfo "The owner of some files could not be changed, for example of a file that is mounted read-only."
 }
 
 # $1 = modpack id
