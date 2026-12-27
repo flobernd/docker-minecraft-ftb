@@ -135,6 +135,8 @@ space: `-Dname="My Server"`.
 >
 > - `-Xss` applies to each thread except the main thread of the server.
 > - An option such as `--add-opens` needs an `=` before its value: `--add-opens=java.base/java.lang=ALL-UNNAMED`.
+> - Java 8, which most modpacks for Minecraft 1.16.5 or older use, reads 1023 characters at most. The container stops with
+>   an error when the value is longer.
 > - Options of the `java` command itself, such as `-server` or `@file`, stop the server with `Unrecognized option`.
 
 Default: *none*

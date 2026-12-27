@@ -183,9 +183,16 @@ locate_start_script() {
     return 1
 }
 
+# $1 = start script
 export_user_jvm_args() {
     if [ -z "${USER_JVM_ARGS}" ]; then
         return 0
+    fi
+
+    # Java 8 ignores a longer value and prints nothing about it.
+    if [ "${#USER_JVM_ARGS}" -gt 1023 ] && grep --quiet --extended-regexp '"jre/(1\.)?8\.' "$1"; then
+        echoerr "The '${ansi_b}USER_JVM_ARGS${ansi_rst}' variable has ${#USER_JVM_ARGS} characters, but this modpack uses Java 8, which reads 1023 at most."
+        return 1
     fi
 
     # Java applies this variable after its command line, so these arguments win over the ones in the start script and in
@@ -351,7 +358,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     set -- "${start_script}" "${@:2}"
 
     # The installer starts Java as well, for the mod loader, and must not get the arguments of the server.
-    export_user_jvm_args
+    export_user_jvm_args "${start_script}"
 
     echo -e "Starting modpack '${ansi_b}${modpack_name}${ansi_rst}' [${ansi_g}${target_pack_id}${ansi_rst}]" \
             "version '${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}]"
