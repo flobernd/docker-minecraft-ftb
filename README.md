@@ -94,18 +94,31 @@ read them, so do not pass a secret this way.
 The FTB modpack ID (*required*).
 
 > [!NOTE]
-> The modpack ID and the version ID are displayed on the right-hand side of the modpack info page. For example, the
-> [Direwolf20 1.21 modpack](https://www.feed-the-beast.com/modpacks/126-ftb-presents-direwolf20-121) has the ID `126` and the latest
-> version, as of today, is `12599`.
+> The modpack ID and the ID of the latest version are displayed on the right-hand side of the modpack info page. For
+> example, the [Direwolf20 1.21 modpack](https://www.feed-the-beast.com/modpacks/126-ftb-presents-direwolf20-121) has
+> the ID `126`.
 
 ### `FTB_MODPACK_VERSION_ID`
 
 The FTB modpack version ID.
 
-> [!NOTE]
-> If the configured version is lower than the version already installed, the container will fail to start with an error.
+If the configured version is higher than the version already installed, the modpack is upgraded on the next start, even
+if `AUTO_UPDATE` is not set (see [Upgrades and Backups](#upgrades-and-backups)).
 
-Default: Latest version of the configured modpack.
+> [!NOTE]
+> If the configured version is lower than the version already installed, the container will fail to start with an error,
+> unless `FORCE_REINSTALL` is set to `1`.
+
+The modpack info page only displays the ID of the latest version. To list all versions of a modpack, query the FTB API
+with the modpack ID:
+
+```bash
+curl -s "https://api.feed-the-beast.com/v1/modpacks/public/modpack/126" \
+    | jq -r '.versions[] | "\(.id) \(.name) \(.type)"'
+```
+
+Default: Latest version of the configured modpack for a new installation. An installed server keeps its version, unless
+`AUTO_UPDATE` is set to `1`.
 
 ### `ACCEPT_MOJANG_EULA`
 
@@ -148,10 +161,17 @@ Default: *none*
 
 ### `AUTO_UPDATE`
 
-Set `1` to automatically update the modpack when the container is started.
+Set `1` to automatically update the modpack to the latest public release when the container is started.
 
-If `FTB_MODPACK_VERSION_ID` is set, the configured version number is used, otherwise the latest version of the modpack is determined
-automatically.
+The update never installs a lower version than the installed one. This option has no effect, if `FTB_MODPACK_VERSION_ID`
+is set.
+
+An installed server also starts, if the FTB API is not available. Only `FORCE_REINSTALL`, a change of
+`FTB_MODPACK_VERSION_ID` and an update that did not finish need the API.
+
+> [!WARNING]
+> With this option, any start of the container can upgrade the modpack. Please read
+> [Upgrades and Backups](#upgrades-and-backups) first.
 
 Default: `0`
 
@@ -160,8 +180,8 @@ Default: `0`
 Set `1` to force a reinstallation of the modpack when the container is started.
 
 > [!WARNING]
-> This option should only be used in special cases, as constantly reinstalling the modpack significantly slows down the start of the
-> container.
+> A reinstallation replaces files of the modpack, including config files that you edited. Remove this option after the
+> start that needed it. Otherwise, each start reinstalls the modpack, which also slows down the start significantly.
 
 Default: `0`
 
@@ -205,6 +225,35 @@ switches:
 ```
 
 With `--user`, `--cap-drop ALL` alone is enough.
+
+## Upgrades and Backups
+
+An upgrade replaces or removes each modpack file that changed between the two versions, even if you edited it.
+
+Back up the folder that is mounted to `/var/lib/minecraft` before an upgrade. With the folder of the Docker example, and
+with an archive that other users of the host cannot read:
+
+```bash
+docker stop minecraft-ftb
+(umask 077 && sudo tar -C /docker_data -czf minecraft-backup.tar.gz minecraft)
+docker start minecraft-ftb
+```
+
+If an upgrade fails, the next start repeats it. To go back instead, set `FTB_MODPACK_VERSION_ID` to the version from
+before the upgrade. The container does not start the server until one of them has succeeded, because mods can be missing.
+
+A downgrade with `FORCE_REINSTALL` does not convert the world back to the older version. Restore the backup instead. Move
+the folder away first, because files of the newer version would stay next to the restored ones:
+
+```bash
+docker stop minecraft-ftb
+sudo mv /docker_data/minecraft /docker_data/minecraft-old
+sudo tar -C /docker_data -xzf minecraft-backup.tar.gz
+```
+
+Then recreate the container with `FTB_MODPACK_VERSION_ID` set to the version of the backup.
+
+Use a separate folder for each modpack. The container does not start, if the folder contains another modpack.
 
 ## License
 
