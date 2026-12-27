@@ -12,7 +12,8 @@ possible.
 - Supports automatic modpack upgrades on container start (see `AUTO_UPDATE`)
 - Supports unattended installation (see `ACCEPT_MOJANG_EULA`)
 - Supports configuration of user-defined JVM arguments as part of the container configuration (see `USER_JVM_ARGS`)
-- Drops `root` privileges after setting up the container and runs the server as an unprivileged user
+- Uses `root` only to set up the internal user and the owner of the files, and runs the installer and the server as an
+  unprivileged user
   - Allows to customize the internal user (see `GID`/`UID`)
 - Multi architecture support (`x86-64`/`amd64`, `aarch64`/`arm64`)
 
@@ -159,7 +160,20 @@ The `UID` of the internal `minecraft` user.
 
 Each ID except `0` works.
 
+> [!NOTE]
+> The container gives all files in `/var/lib/minecraft` to this user and the group from `GID` on each start. An existing
+> server therefore keeps working after a change of the two IDs.
+
 Default: `99`
+
+## Running without `root`
+
+To start the container without `root`, pass the `--user <uid>:<gid>` switch (Docker) or use `user: "<uid>:<gid>"`
+(Docker Compose). The container then ignores `GID` and `UID` and does not change the owner of any file.
+
+> [!WARNING]
+> The folder that is mounted to `/var/lib/minecraft` must exist before the first start and must be writable for that
+> user. Docker creates missing folders and new volumes as `root`, and the installation fails in them.
 
 ## License
 
