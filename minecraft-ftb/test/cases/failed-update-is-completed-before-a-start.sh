@@ -9,10 +9,10 @@ source "$(dirname "$0")/../lib.sh"
 start_container --env "FTB_MODPACK_VERSION_ID=100"
 wait_for_log "server: Done"
 
-touch "${stub}/installer-fails"
+echo "pack.jar" > "${stub}/installer-fails"
 start_container --env "AUTO_UPDATE=1"
 wait_for_exit 1
 
 touch "${stub}/offline"
-start_container --env "AUTO_UPDATE=1"
+start_container
 wait_for_exit 1

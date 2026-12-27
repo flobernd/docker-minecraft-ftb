@@ -1,0 +1,7 @@
+{
+  "status": "success",
+  "files": [
+    {"path": "./config", "name": "pack.toml", "sha1": "VERSION"},
+    {"path": "./mods", "name": "pack.jar", "sha1": "VERSION"}
+  ]
+}

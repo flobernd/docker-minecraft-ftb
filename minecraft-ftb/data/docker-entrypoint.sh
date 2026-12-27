@@ -104,7 +104,7 @@ query_version_label() {
     result=$(echo "$1" | jq -r --arg id "$2" '.versions[] | select((.id | tostring) == $id) | .name')
 
     # A name only serves the log, so an installed version that the API dropped from its list still starts.
-    if [ -z "${result}" ] && [ "$2" = "${local_version_id}" ]; then
+    if [ -z "${result}" ] && [ "$2" = "${local_version_id}" ] && [ "${needs_install}" = false ]; then
         result="unknown"
     fi
 
@@ -116,15 +116,65 @@ query_version_label() {
     format_label "${result}" "$2"
 }
 
-# A run of the installer that fails or stops leaves its file behind.
-has_leftover_installer() {
-    compgen -G "/var/lib/minecraft/serverinstall_${FTB_MODPACK_ID}_*" > /dev/null
+# The manifest is the last file that the installer writes, and the installer itself is removed after its run. So an
+# installer that is newer than the manifest has failed or was stopped.
+#
+# rt = versions whose installation did not finish
+list_unfinished_versions() {
+    local prefix="/var/lib/minecraft/serverinstall_${FTB_MODPACK_ID}_"
+
+    local installer
+    for installer in "${prefix}"*
+    do
+        if [ "${installer}" -nt /var/lib/minecraft/.manifest.json ]; then
+            echo "${installer#"${prefix}"}"
+        fi
+    done
+}
+
+# Makes the manifest fit the files of the server after an installation that did not finish. The installer compares the
+# manifest with the new version: it deletes the files that only the manifest names, and downloads the ones whose hash
+# differs. So each file that the unfinished version changed, added or removed gets an empty hash here.
+#
+# $1 = unfinished version id
+repair_manifest() {
+    local manifest="/var/lib/minecraft/.manifest.json"
+
+    # Without this list, each file counts as changed.
+    local version_info
+    if ! version_info=$(fetch_modpack_info "${FTB_MODPACK_ID}/$1" 3); then
+        echoinfo "The FTB API has no list of the files of version [${ansi_g}$1${ansi_rst}]. Files that only this version has stay, so please check the 'mods' folder."
+        version_info="{}"
+    fi
+
+    # The version '0' lets the installer compare the files also when it installs the version from before the update.
+    # shellcheck disable=SC2016
+    local filter='
+        (.[0].files // []) as $installed
+        | [.[1].files // [] | .[] | select(.clientonly | not) | {name, path, hash: .sha1}] as $unfinished
+        | {
+            id: $id,
+            versionId: 0,
+            installedVersionId: (.[0] | .installedVersionId // .versionId // 0),
+            files: (
+                $installed + $unfinished
+                | group_by("\(.path)/\(.name)")
+                | map(if length > 1 and .[0].hash == .[1].hash then .[0] else .[0] + {hash: ""} end)
+            )
+        }'
+
+    { cat "${manifest}" 2> /dev/null || echo "{}"; echo "${version_info}"; } \
+        | jq --slurp --argjson id "${FTB_MODPACK_ID}" "${filter}" > "${manifest}.new"
+
+    # The unfinished installer has to stay newer than the manifest until an installation succeeds.
+    touch --date "@0" "${manifest}.new"
+    mv "${manifest}.new" "${manifest}"
 }
 
 # Sets 'local_pack_id' and 'local_version_id', which are '0' without an installed modpack.
 read_local_ids() {
     local manifest="/var/lib/minecraft/.manifest.json"
-    local filter=".id, .versionId"
+    local filter=".id, (.installedVersionId // .versionId)"
 
     if [ ! -f "${manifest}" ]; then
         manifest="/var/lib/minecraft/version.json"
@@ -140,8 +190,9 @@ read_local_ids() {
     local_version_id=0
 
     # An unfinished first install can hold the `version.json` that some modpacks ship, which has no ids.
-    if [ -f /var/lib/minecraft/.manifest.json ] || { [ -f "${manifest}" ] && ! has_leftover_installer; }; then
+    if [ -f /var/lib/minecraft/.manifest.json ] || { [ -f "${manifest}" ] && [ -z "$(list_unfinished_versions)" ]; }; then
         echoerr "A modpack is already installed, but the '.manifest.json' or 'version.json' could not be parsed."
+        echoerr "Restore a backup, or delete the file, set 'FTB_MODPACK_VERSION_ID' to the installed version and 'FORCE_REINSTALL' to '1', and retry."
         return 1
     fi
 }
@@ -155,22 +206,41 @@ get_and_run_installer() {
     local pack_url="https://api.feed-the-beast.com/v1/modpacks/public/modpack/${1}/${2}/server/${architecture}"
     local pack_installer="/var/lib/minecraft/serverinstall_${1}_${2}"
 
-    # Download the installer
+    # A partial download must not end up in the volume, where it would mark an installation that did not finish.
+    local download="/tmp/serverinstall"
     local content_type
-    content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${pack_installer}" "${pack_url}")
+    content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${download}" "${pack_url}")
 
     if [ "$content_type" != "application/octet-stream" ]; then
         echoerr "Failed to download the modpack installer. Unexpected response from server."
 
         if [ "$content_type" = "application/json" ]; then
-            echoerr "$(jq -r '.message' "${pack_installer}")"
+            echoerr "$(jq -r '.message' "${download}")"
         fi
 
-        rm "${pack_installer}"
         return 1
     fi
 
-    chmod +x "${pack_installer}"
+    local unfinished_versions
+    unfinished_versions=$(list_unfinished_versions)
+
+    chmod +x "${download}"
+    mv "${download}" "${pack_installer}"
+
+    if [ -n "${unfinished_versions}" ]; then
+        # The installer keeps a Java that it finds, also one that it has not extracted completely.
+        rm -rf /var/lib/minecraft/jre
+    fi
+
+    local version
+    for version in ${unfinished_versions}
+    do
+        # A repeated installation goes on where the unfinished one stopped.
+        if [ "${version}" != "$2" ]; then
+            echoinfo "The installation of version [${ansi_g}${version}${ansi_rst}] did not finish. The files that it changed are replaced."
+            repair_manifest "${version}"
+        fi
+    done
 
     # Install- or update the modpack
     "${pack_installer}" --auto --force
@@ -271,7 +341,11 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     fi
 
     needs_install=false
-    if [ "${local_pack_id}" == 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
+    if [ "${local_version_id}" == 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
+        needs_install=true
+    # The installer deletes the files that change before it downloads the new ones, and a server without some of its mods
+    # can damage the world. The installer before v1.3.4 left no manifest of this name and deleted no files of the server.
+    elif [ -f /var/lib/minecraft/.manifest.json ] && [ -n "$(list_unfinished_versions)" ]; then
         needs_install=true
     fi
 
@@ -286,10 +360,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     fi
 
     if ! modpack_info=$(fetch_modpack_info "${target_pack_id}" "${retries}"); then
-        # A failed update can leave a part of the mods missing, and a server without them can damage the world. So a leftover
-        # installer asks for another run of the update first.
         if [ "${needs_install}" = true ] ||
-           { [ "${target_version_id}" == 0 ] && has_leftover_installer; } ||
            { [ "${target_version_id}" != 0 ] && [ "${target_version_id}" != "${local_version_id}" ]; }; then
             echoerr "Failed to fetch modpack info. Please check the modpack id [${ansi_g}${target_pack_id}${ansi_rst}] and the network connection."
             exit 1
@@ -323,23 +394,24 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Install or upgrade modpack
 
-    if [ "${needs_install}" = true ]; then
+    if [ "${target_version_id}" -lt "${local_version_id}" ] && [ "${FORCE_REINSTALL}" != 1 ]; then
+        local_version_label=$(query_version_label "${modpack_info}" "${local_version_id}")
+
+        echoerr "Detected downgrade from version ${local_version_label} to ${target_version_label}."
+        echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
+        exit 1
+    elif [ "${needs_install}" = true ]; then
         echo -e "Installing modpack version ${target_version_label}"
 
-        # The installer is only downloaded after this check, so its leftover marks files of an earlier try.
-        if [ "${FORCE_REINSTALL}" != 1 ] && [ -n "$(ls -A .)" ] && ! has_leftover_installer; then
+        # The installer is only downloaded after this check, so an unfinished version marks files of an earlier try.
+        if [ "${local_version_id}" == 0 ] && [ "${FORCE_REINSTALL}" != 1 ] &&
+           [ -n "$(ls -A .)" ] && [ -z "$(list_unfinished_versions)" ]; then
             echoerr "The destination directory is not empty. Installing the modpack could lead to data loss."
             echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
             exit 1
         fi
 
         get_and_run_installer "${target_pack_id}" "${target_version_id}"
-    elif [ "${target_version_id}" -lt "${local_version_id}" ]; then
-        local_version_label=$(query_version_label "${modpack_info}" "${local_version_id}")
-
-        echoerr "Detected downgrade from version ${local_version_label} to ${target_version_label}."
-        echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
-        exit 1
     elif [ "${target_version_id}" -gt "${local_version_id}" ]; then
         local_version_label=$(query_version_label "${modpack_info}" "${local_version_id}")
 
