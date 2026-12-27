@@ -6,6 +6,10 @@
 # shellcheck source-path=SCRIPTDIR source=../lib.sh
 source "$(dirname "$0")/../lib.sh"
 
+start_container --env "USER_JVM_ARGS=-Dkey=$(printf '%02000d' 0)"
+wait_for_log "server: Done"
+in_volume "rm -r /var/lib/minecraft/* /var/lib/minecraft/.manifest.json"
+
 cat > "${stub}/loader" <<'LOADER'
 mkdir -p jre/8.0.312+7/bin
 cp jre/21/bin/java jre/8.0.312+7/bin/java

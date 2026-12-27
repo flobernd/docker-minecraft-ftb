@@ -8,6 +8,8 @@ source "$(dirname "$0")/../lib.sh"
 
 start_container --env "USER_JVM_ARGS=-Xmx4G"
 wait_for_log "server: Done"
+start_container --env "USER_JVM_ARGS=-Xmx4G"
+wait_for_log "server: Done"
 
 arguments=$(in_volume "cat /var/lib/minecraft/user_jvm_args.txt")
 [ "${arguments}" = "-Xmx6144M

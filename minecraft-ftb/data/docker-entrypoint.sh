@@ -201,8 +201,8 @@ export_user_jvm_args() {
         return 0
     fi
 
-    # Java 8 ignores a longer value and prints nothing about it.
-    if [ "${#USER_JVM_ARGS}" -gt 1023 ] && grep --quiet --extended-regexp '"jre/(1\.)?8\.' "$1"; then
+    # Java 8 ignores a longer value and prints nothing about it. Images before v1.3.4 named its folder `jdk8u312-b07-jre`.
+    if [ "${#USER_JVM_ARGS}" -gt 1023 ] && grep --quiet --extended-regexp '"jre/(jdk|1\.)?8[.u]' "$1"; then
         echoerr "The '${ansi_b}USER_JVM_ARGS${ansi_rst}' variable has ${#USER_JVM_ARGS} characters, but this modpack uses Java 8, which reads 1023 at most."
         return 1
     fi
