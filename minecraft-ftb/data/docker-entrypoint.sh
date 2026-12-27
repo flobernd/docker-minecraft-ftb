@@ -184,13 +184,15 @@ get_and_run_installer() {
 locate_start_script() {
     local path="/var/lib/minecraft"
 
-    if [ -f "${path}/start.sh" ]; then
-        echo "${path}/start.sh"
+    # With both files present, `start.sh` is a leftover of the installer that images before v1.3.4 used. It still
+    # launches the mod loader from before the upgrade that wrote `run.sh`.
+    if [ -f "${path}/run.sh" ]; then
+        echo "${path}/run.sh"
         return 0
     fi
 
-    if [ -f "${path}/run.sh" ]; then
-        echo "${path}/run.sh"
+    if [ -f "${path}/start.sh" ]; then
+        echo "${path}/start.sh"
         return 0
     fi
 
