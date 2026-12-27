@@ -11,6 +11,7 @@ possible.
   - Installs the latest version of the modpack, if no specific version is configured
 - Supports automatic modpack upgrades on container start (see `AUTO_UPDATE`)
 - Supports unattended installation (see `ACCEPT_MOJANG_EULA`)
+- Keeps your own mods and config files across upgrades (see [Custom Mods and Configs](#custom-mods-and-configs))
 - Supports configuration of user-defined JVM arguments as part of the container configuration (see `USER_JVM_ARGS`)
 - Uses `root` only to set up the internal user and the owner of the files, and runs the installer and the server as an
   unprivileged user
@@ -52,6 +53,62 @@ services:
     ports:
       - 25565:25565
 ```
+
+## Custom Mods and Configs
+
+An upgrade replaces each file of the modpack that changed in the new version, and a reinstallation of the same version
+replaces all of them. To keep your own mods and config files, put them into a folder and mount it at `/overlay`. On each
+start, the container copies the files from there into the server folder `/var/lib/minecraft`, after it installed or
+upgraded the modpack.
+
+The folder has the same structure as the server folder. For example, `/overlay/mods/mymod-1.0.jar` ends up as
+`/var/lib/minecraft/mods/mymod-1.0.jar`. The internal `minecraft` user has to be able to read the files (see
+`GID`/`UID`), otherwise the container stops with an error.
+
+Docker:
+
+```bash
+docker run -itd --name minecraft-ftb \
+    -v "/docker_data/minecraft:/var/lib/minecraft" \
+    -v "/docker_data/overlay:/overlay:ro" \
+    -e "FTB_MODPACK_ID=126" \
+    -e "ACCEPT_MOJANG_EULA=1" \
+    -p "25565:25565" \
+    --stop-timeout=60 \
+    ghcr.io/flobernd/minecraft-ftb
+```
+
+Docker Compose, in addition to the settings of the example above:
+
+```yaml
+services:
+  minecraft-ftb:
+    volumes:
+      - ./minecraft:/var/lib/minecraft:rw
+      - ./overlay:/overlay:ro
+```
+
+### Modpack Upgrades
+
+A file from `/overlay` replaces the file of the modpack at the same path, also after an upgrade. Files with different
+names stay next to each other, so check your mods after an upgrade. When the server finds two versions of the same mod,
+it stops or loads the newest one, depending on the mod loader.
+
+### Removing Files
+
+When you remove or rename a file in the folder, the next start removes the old copy from the server folder.
+
+A copy that replaced a file of the modpack stays, because the server would lack that file otherwise. To get the original
+file back, start the container once with `FORCE_REINSTALL` set to `1`. This has to be a reinstallation of the installed
+version, because a change of the version only downloads the files that differ between the two versions.
+
+If the folder is empty or not mounted, the start changes nothing and the copied files stay. Docker creates an empty
+folder when the source of a bind mount does not exist, and a server that starts without its mods deletes their blocks
+from the world. To remove the last file, delete it from the server folder as well.
+
+> [!WARNING]
+> Do not put files into the folder that the server changes itself, such as the world, `ops.json` or `whitelist.json`.
+> Each start overwrites them with your copy, and the changes of the server are lost.
 
 ## Notes
 
@@ -228,7 +285,8 @@ With `--user`, `--cap-drop ALL` alone is enough.
 
 ## Upgrades and Backups
 
-An upgrade replaces or removes each modpack file that changed between the two versions, even if you edited it.
+An upgrade replaces or removes each modpack file that changed between the two versions, even if you edited it. Files in
+the `/overlay` folder keep your changes (see [Custom Mods and Configs](#custom-mods-and-configs)).
 
 Back up the folder that is mounted to `/var/lib/minecraft` before an upgrade. With the folder of the Docker example, and
 with an archive that other users of the host cannot read:

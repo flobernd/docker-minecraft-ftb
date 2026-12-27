@@ -11,6 +11,8 @@ ansi_b="\e[94m"
 ansi_g="\e[92m"
 ansi_r="\e[31m"
 
+overlay_list="/var/lib/minecraft/.overlay-files"
+
 echoerr() {
     echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2
 }
@@ -309,6 +311,57 @@ export_user_jvm_args() {
     export _JAVA_OPTIONS="${USER_JVM_ARGS}"
 }
 
+# rt = files in '/overlay' as sorted paths relative to that folder
+list_overlay_files() {
+    if [ ! -d /overlay ]; then
+        return 0
+    fi
+
+    # A Kubernetes ConfigMap mount holds links, and keeps the files behind them in folders that start with '..'.
+    # A broken link has to be on the list, so that the copy fails and names it. '-type f' would skip it.
+    find -L /overlay -name '..*' -prune -o ! -type d -printf '%P\n' | sort
+}
+
+# rt = files of the modpack as sorted paths relative to the server folder
+list_modpack_files() {
+    # A modpack that an image before v1.3.4 installed has no such manifest until its next upgrade.
+    if [ ! -f /var/lib/minecraft/.manifest.json ]; then
+        return 0
+    fi
+
+    jq -r '.files[] | "\(.path)/\(.name)" | gsub("/+"; "/") | ltrimstr("./")' /var/lib/minecraft/.manifest.json | sort
+}
+
+apply_overlay() {
+    local overlay_files
+    overlay_files=$(list_overlay_files)
+
+    # Docker creates an empty folder for a missing bind mount source. Without the mods of the user, the server would
+    # delete their blocks from the world.
+    if [ -z "${overlay_files}" ]; then
+        return 0
+    fi
+
+    # A copy that left the overlay goes, because it can be another version of a mod in the overlay. A path of the modpack
+    # stays, because the server would lack that file, and a reinstallation can have restored it.
+    if [ -f "${overlay_list}" ]; then
+        comm -23 "${overlay_list}" <(echo "${overlay_files}") \
+            | comm -23 - <(list_modpack_files) \
+            | xargs --delimiter '\n' rm --force --verbose --
+    fi
+
+    # The list comes first, so that it also holds the files of a copy that fails halfway.
+    echo "${overlay_files}" > "${overlay_list}"
+
+    local files
+    mapfile -t files <<< "${overlay_files}"
+
+    # With the mode of a read-only source, neither the server nor the next start could write to the copy.
+    (cd /overlay && cp --no-preserve=mode --parents --target-directory=/var/lib/minecraft -- "${files[@]}")
+
+    echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
+}
+
 if [ "$(id -u)" = "0" ]; then
     # Bash gets a stop signal alone here, and would go on with the start when the current command ends.
     trap 'exit 130' INT TERM
@@ -442,6 +495,10 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
         echoinfo "A newer version $(query_version_label "${modpack_info}" "${latest_version_id}") is available."
     fi
+
+    # Copy the overlay
+
+    apply_overlay
 
     # Accept Mojang EULA
 
