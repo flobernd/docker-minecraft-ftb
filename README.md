@@ -56,8 +56,8 @@ services:
 ## Notes
 
 > [!WARNING]
-> The server process does not shut down gracefully, if no TTY is present. Please pass the `--tty`/`-t` switch (Docker) or use `tty: true`
-> (Docker Compose).
+> The container does not start without a TTY. Please pass the `--tty`/`-t` switch (Docker) or use `tty: true` (Docker
+> Compose).
 
 > [!WARNING]
 > It is strongly recommended to set the `stop-timeout` (Docker) / `stop_grace_period` (Docker Compose) to at least `60` seconds to avoid
@@ -66,6 +66,9 @@ services:
 > [!NOTE]
 > It is recommended to pass the `--interactive`/`-i` switch (Docker) or use `stdin_open: true` (Docker Compose) to be able to use the
 > server console after attaching to the container.
+>
+> `docker attach minecraft-ftb` opens the console, and `Ctrl-P` followed by `Ctrl-Q` leaves it. `Ctrl-C` stops the
+> server, and a restart policy like `unless-stopped` then starts it again.
 
 ## Health
 
