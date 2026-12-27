@@ -83,6 +83,9 @@ docker inspect --format '{{.State.Health.Status}}' minecraft-ftb
 
 ## Environment
 
+The server also gets each other variable of the container, for example `TZ=Europe/Berlin` for the time zone. Mods can
+read them, so do not pass a secret this way.
+
 ### `FTB_MODPACK_ID`
 
 The FTB modpack ID (*required*).
@@ -173,7 +176,8 @@ To start the container without `root`, pass the `--user <uid>:<gid>` switch (Doc
 
 > [!WARNING]
 > The folder that is mounted to `/var/lib/minecraft` must exist before the first start and must be writable for that
-> user. Docker creates missing folders and new volumes as `root`, and the installation fails in them.
+> user. Docker creates missing folders and new volumes as `root`, and the installation fails in them. For an existing
+> server, give all files to that user first: `sudo chown -R <uid>:<gid> /docker_data/minecraft`.
 
 ## License
 
