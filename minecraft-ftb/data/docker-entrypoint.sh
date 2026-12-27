@@ -3,6 +3,8 @@
 set -o pipefail
 set -o nounset
 set -e
+# Bash clears `set -e` inside of `$(...)` otherwise.
+shopt -s inherit_errexit
 
 ansi_rst="\e[0m"
 ansi_b="\e[94m"
@@ -89,7 +91,7 @@ setup_minecraft_directory() {
 # rt = modpack info JSON payload
 fetch_modpack_info() {
     local response
-    response=$(curl --fail --connect-timeout 30 --max-time 30 --retry 3 --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1") || exit $?
+    response=$(curl --fail --connect-timeout 30 --max-time 30 --retry 3 --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1")
 
     if [ -z "${response}" ] || [ "$(echo "${response}" | jq -r '.status')" != "success" ]; then
         echoerr "Failed to fetch modpack info. Please check if the modpack id [${ansi_g}$1${ansi_rst}] is correct."
@@ -132,8 +134,6 @@ query_version_info() {
 # $1 = modpack id
 # $2 = modpack version id
 get_and_run_installer() {
-    set -e
-
     # shellcheck disable=SC2155
     local architecture="$([ "$(uname -m)" == "x86_64" ] && echo "linux" || echo "arm/linux")"
 
@@ -142,7 +142,7 @@ get_and_run_installer() {
 
     # Download the installer
     local content_type
-    content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${pack_installer}" "${pack_url}") || return $?
+    content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${pack_installer}" "${pack_url}")
 
     if [ "$content_type" != "application/octet-stream" ]; then
         echoerr "Failed to download the modpack installer. Unexpected response from server."
