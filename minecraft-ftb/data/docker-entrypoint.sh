@@ -396,6 +396,40 @@ apply_overlay() {
     echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
 }
 
+# $1 = key
+# $2 = value
+set_server_property() {
+    local file="/var/lib/minecraft/server.properties"
+
+    local other_lines
+    other_lines=$(sed --regexp-extended "/^\s*$1\s*[=:]/d" "${file}")
+
+    # Written in place, because a file that is a mount of its own can not be replaced.
+    printf "%s\n" "${other_lines}" "$1=$2" > "${file}"
+}
+
+setup_rcon() {
+    if [ "${ENABLE_RCON}" != 1 ]; then
+        return 0
+    fi
+
+    local file="/var/lib/minecraft/server.properties"
+
+    if [ ! -f "${file}" ]; then
+        touch "${file}"
+    fi
+
+    if ! grep --quiet '^enable-rcon=true' "${file}"; then
+        set_server_property enable-rcon true
+    fi
+
+    if ! grep --quiet --extended-regexp '^\s*rcon\.password\s*[=:]\s*\S' "${file}"; then
+        # The password opens the console, so other users of the host must not read it.
+        chmod o= "${file}"
+        set_server_property rcon.password "$(od --address-radix=n --format=x1 --read-bytes=16 /dev/urandom | tr -d ' \n')"
+    fi
+}
+
 if [ "$(id -u)" = "0" ]; then
     # Bash gets a stop signal alone here, and would go on with the start when the current command ends.
     trap 'exit 130' INT TERM
@@ -540,6 +574,10 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     if [ "${ACCEPT_MOJANG_EULA:=0}" == 1 ] && ! grep -qs '^eula=true' eula.txt; then
         printf "eula=true\n" > eula.txt
     fi
+
+    # Enable the remote console
+
+    setup_rcon
 
     # Start modpack
 

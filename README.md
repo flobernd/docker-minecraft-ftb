@@ -13,6 +13,7 @@ possible.
 - Supports unattended installation (see `ACCEPT_MOJANG_EULA`)
 - Keeps your own mods and config files across upgrades (see [Custom Mods and Configs](#custom-mods-and-configs))
 - Supports configuration of user-defined JVM arguments as part of the container configuration (see `USER_JVM_ARGS`)
+- Runs console commands from the shell or a script of the host (see `ENABLE_RCON`)
 - Uses `root` only to set up the internal user and the owner of the files, and runs the installer and the server as an
   unprivileged user
   - Allows to customize the internal user (see `GID`/`UID`)
@@ -253,6 +254,39 @@ Set `1` to force a reinstallation of the modpack when the container is started.
 > [!WARNING]
 > A reinstallation replaces files of the modpack, including config files that you edited. Remove this option after the
 > start that needed it. Otherwise, each start reinstalls the modpack, which also slows down the start significantly.
+
+Default: `0`
+
+### `ENABLE_RCON`
+
+Set `1` to enable RCON, the remote console of Minecraft. The `rcon` script in the container then sends a command to the
+server and prints the answer:
+
+```bash
+docker exec minecraft-ftb rcon say hello
+```
+
+Without a command, it reads commands line by line until the input ends (`Ctrl-D` in a terminal):
+
+```bash
+docker exec -it minecraft-ftb rcon
+```
+
+The script exits with `1`, if RCON is not enabled, if the server does not listen yet or if the login fails. RCON does
+not report whether a command was successful, so the script exits with `0` after an unknown command and prints the
+message of the server. Minecraft joins the lines of an answer, for example of `help`, without line breaks.
+
+The option sets `enable-rcon=true` in the `server.properties` file. If the file has no `rcon.password`, the container
+sets a random one and removes the access of other users of the host to the file. A password and a port (`rcon.port`)
+that you set yourself stay as they are.
+
+> [!WARNING]
+> Other containers in the same Docker network can reach the RCON port (`25575` by default), and the password is the only
+> protection. Do not publish this port to the internet, because RCON is not encrypted.
+
+> [!NOTE]
+> With `0`, the container does not change the `server.properties` file. To turn RCON off again, also set
+> `enable-rcon=false` in this file.
 
 Default: `0`
 

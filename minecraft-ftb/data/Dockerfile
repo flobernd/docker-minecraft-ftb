@@ -10,6 +10,7 @@ ENV ACCEPT_MOJANG_EULA=0
 ENV USER_JVM_ARGS=""
 ENV AUTO_UPDATE=0
 ENV FORCE_REINSTALL=0
+ENV ENABLE_RCON=0
 
 # Set up runtime dependencies
 
@@ -28,7 +29,7 @@ RUN set -eux; \
 
 STOPSIGNAL SIGINT
 
-COPY docker-entrypoint.sh docker-healthcheck.sh /usr/local/bin/
+COPY docker-entrypoint.sh docker-healthcheck.sh rcon /usr/local/bin/
 
 # The start period covers the installation of a large modpack and the boot of the server. The first success ends it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30m --retries=3 \

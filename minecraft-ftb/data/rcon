@@ -1,0 +1,110 @@
+#!/usr/bin/perl
+
+# Sends console commands to the server through RCON, the remote console of Minecraft, and prints the answers.
+#
+# $@ = command. Without one, each line of the input is a command.
+
+use strict;
+use warnings;
+use IO::Socket::INET;
+
+# The packet types of the protocol (https://minecraft.wiki/w/RCON). It has no type 200, see 'run_command'. A packet
+# also carries its type as its id, which the server repeats in the answer.
+use constant { COMMAND => 2, LOGIN => 3, UNKNOWN => 200 };
+
+# A server that stops closes the connection. The next read reports that.
+$SIG{PIPE} = 'IGNORE';
+$| = 1;
+
+sub fail {
+    print STDERR "ERROR: @_\n";
+    exit 1;
+}
+
+# rt = hash with the content of 'server.properties', without the escapes that Java writes
+sub read_properties {
+    my $path = '/var/lib/minecraft/server.properties';
+    open(my $file, '<', $path) or fail("$path: $!");
+
+    my %escapes = (f => "\f", n => "\n", r => "\r", t => "\t");
+    my %properties;
+    while (<$file>) {
+        my ($key, $value) = /^\s*([\w.-]+)\s*[=:]\s*([^\r\n]*)/ or next;
+        $value =~ s{\\(?:u([0-9A-Fa-f]{4})|(.))}{
+            my $char = defined $1 ? chr(hex($1)) : $escapes{$2} // $2;
+            utf8::encode($char) if defined $1;
+            $char;
+        }gex;
+        $properties{$key} = $value;
+    }
+    return %properties;
+}
+
+# $1 = socket
+# $2 = type
+# $3 = text
+sub send_packet {
+    my ($socket, $type, $text) = @_;
+    syswrite($socket, pack('l< l< l< a* x2', length($text) + 10, $type, $type, $text));
+}
+
+# $1 = socket
+# rt = id and text of the next packet, or an empty list after the end of the connection
+sub receive_packet {
+    my ($socket) = @_;
+    (read($socket, my $header, 4) // 0) == 4 or return;
+    my $length = unpack('l<', $header);
+    (read($socket, my $body, $length) // 0) == $length or return;
+    return unpack('l< x4 Z*', $body);
+}
+
+# $1 = socket
+# $2 = command
+sub run_command {
+    my ($socket, $command) = @_;
+
+    send_packet($socket, COMMAND, $command);
+    my (undef, $answer) = receive_packet($socket)
+        or fail('The server closed the connection. It accepts at most 1446 bytes per command.');
+
+    # Nothing marks the last packet of an answer. The server handles one packet after the other, so its reply to an
+    # unknown type shows that the answer is complete. That packet has to wait for the start of the answer, because the
+    # server closes the connection when it reads two packets at once.
+    send_packet($socket, UNKNOWN, '');
+    while (my ($id, $text) = receive_packet($socket)) {
+        last if $id == UNKNOWN;
+        $answer .= $text;
+    }
+
+    chomp $answer;
+    print "$answer\n" if length $answer;
+}
+
+my %properties = read_properties();
+if (($properties{'enable-rcon'} // '') ne 'true') {
+    fail("RCON is not enabled. Create the container with 'ENABLE_RCON=1' to enable it.");
+}
+
+my $port = $properties{'rcon.port'} // 25575;
+my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port)
+    or fail("The server does not listen on the RCON port $port yet: $!");
+
+send_packet($socket, LOGIN, $properties{'rcon.password'} // '');
+my ($id) = receive_packet($socket) or fail('The server closed the connection during the login.');
+if ($id != LOGIN) {
+    fail("The server refused the password in 'server.properties'. A changed password needs a restart of the server.");
+}
+
+if (@ARGV) {
+    run_command($socket, "@ARGV");
+    exit 0;
+}
+
+my $prompt = -t STDIN ? '> ' : '';
+print $prompt;
+while (my $command = <STDIN>) {
+    chomp $command;
+    run_command($socket, $command);
+    print $prompt;
+}
+print "\n" if $prompt;
