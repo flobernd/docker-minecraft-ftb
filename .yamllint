@@ -1,4 +1,8 @@
+extends: default
+
 rules:
+  comments:
+    min-spaces-from-content: 1
   # https://yamllint.readthedocs.io/en/stable/rules.html#module-yamllint.rules.document_start
   document-start: disable
   line-length:
