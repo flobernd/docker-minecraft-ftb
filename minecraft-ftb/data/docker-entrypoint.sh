@@ -337,6 +337,9 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Parse local modpack info
 
+    # Release 1.4.2 can leave a part of an installer that it never ran, because it sets this bit after the download.
+    find /var/lib/minecraft -maxdepth 1 -name "serverinstall_*" ! -perm /111 -delete
+
     convert_version_json
     read_local_ids
 
