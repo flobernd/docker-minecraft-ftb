@@ -110,6 +110,11 @@ query_version_name() {
     echo "${result}"
 }
 
+# A run of the installer that fails or stops leaves its file behind.
+has_leftover_installer() {
+    compgen -G "/var/lib/minecraft/serverinstall_${FTB_MODPACK_ID}_*" > /dev/null
+}
+
 # Sets 'local_pack_id' and 'local_version_id', which are '0' without an installed modpack.
 read_local_ids() {
     local manifest="/var/lib/minecraft/.manifest.json"
@@ -120,13 +125,16 @@ read_local_ids() {
         filter=".parent, .id"
     fi
 
-    if [ ! -f "${manifest}" ]; then
-        local_pack_id=0
-        local_version_id=0
+    if [ -f "${manifest}" ] &&
+       { read -r local_pack_id && read -r local_version_id; } < <(jq "${filter} | numbers" "${manifest}"); then
         return 0
     fi
 
-    if ! { read -r local_pack_id && read -r local_version_id; } < <(jq "${filter} | numbers" "${manifest}"); then
+    local_pack_id=0
+    local_version_id=0
+
+    # An unfinished first install can hold the `version.json` that some modpacks ship, which has no ids.
+    if [ -f /var/lib/minecraft/.manifest.json ] || { [ -f "${manifest}" ] && ! has_leftover_installer; }; then
         echoerr "A modpack is already installed, but the '.manifest.json' or 'version.json' could not be parsed."
         return 1
     fi
@@ -291,7 +299,8 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     if [ "${local_pack_id}" -eq 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
         echo -e "Installing modpack version $(format_label "${target_version_name}" "${target_version_id}")"
 
-        if [ "${FORCE_REINSTALL}" != 1 ] && [ -n "$(ls -A .)" ]; then
+        # The installer is only downloaded after this check, so its leftover marks files of an earlier try.
+        if [ "${FORCE_REINSTALL}" != 1 ] && [ -n "$(ls -A .)" ] && ! has_leftover_installer; then
             echoerr "The destination directory is not empty. Installing the modpack could lead to data loss."
             echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
             exit 1
