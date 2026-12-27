@@ -158,10 +158,9 @@ get_and_run_installer() {
         echoerr "Failed to download the modpack installer. Unexpected response from server."
 
         if [ "$content_type" = "application/json" ]; then
-            # shellcheck disable=SC2155
             echoerr "$(jq -r '.message' "${pack_installer}")"
         fi
-        
+
         rm "${pack_installer}"
         return 1
     fi
@@ -179,15 +178,14 @@ locate_start_script() {
 
     # With both files present, `start.sh` is a leftover of the installer that images before v1.3.4 used. It still
     # launches the mod loader from before the upgrade that wrote `run.sh`.
-    if [ -f "${path}/run.sh" ]; then
-        echo "${path}/run.sh"
-        return 0
-    fi
-
-    if [ -f "${path}/start.sh" ]; then
-        echo "${path}/start.sh"
-        return 0
-    fi
+    local name
+    for name in run.sh start.sh
+    do
+        if [ -f "${path}/${name}" ]; then
+            echo "${path}/${name}"
+            return 0
+        fi
+    done
 
     echoerr "Failed to locate 'start.sh' or 'run.sh' script."
     echoerr "Please open an issue here: https://github.com/flobernd/docker-minecraft-ftb"
@@ -369,7 +367,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Start modpack
 
-    start_script=$(locate_start_script) || exit $?
+    start_script=$(locate_start_script)
 
     # The FTB installer writes `start.sh` without the executable bit. With `--user`, an executable script can belong to
     # another user, and chmod would fail on it.

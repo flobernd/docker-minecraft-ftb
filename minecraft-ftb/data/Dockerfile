@@ -22,8 +22,7 @@ RUN set -eux; \
         dumb-init \
         jq \
     ; \
-    rm -rf /var/lib/apt/lists/*; \
-    mkdir /var/lib/minecraft
+    rm -rf /var/lib/apt/lists/*
 
 # Entrypoint config
 
