@@ -149,11 +149,15 @@ Default: `0`
 
 The `GID` of the internal `minecraft` group.
 
+Each ID except `0` works, also one that Debian uses itself, such as `100` for the group `users`.
+
 Default: `99`
 
 ### `UID`
 
 The `UID` of the internal `minecraft` user.
+
+Each ID except `0` works.
 
 Default: `99`
 

@@ -50,41 +50,34 @@ setup_minecraft_user() {
         return 0
     fi
 
-    requires_chown=false
-    target_group_name="minecraft"
-    target_user_name="minecraft"
+    if [ "${UID}" -eq 0 ] || [ "${GID}" -eq 0 ]; then
+        echoerr "The '${ansi_b}UID${ansi_rst}' and '${ansi_b}GID${ansi_rst}' variables can not be '0', because the server must not run as 'root'."
+        return 1
+    fi
 
-    if getent group "${GID}" > /dev/null 2>&1; then
-        group_name=$(getent group "${GID}" | cut -d: -f1)
-        
-        if [ "${group_name}" != "${target_group_name}" ]; then
-            echoerr "The group with GID '${ansi_g}${GID}${ansi_rst}' and name '${ansi_b}${group_name}${ansi_rst}' can not be used as the 'minecraft' group."
-            return 1
-        fi
-    else
+    requires_chown=false
+
+    # `--non-unique` allows ids that Debian uses itself, for example '100' of the group 'users'.
+
+    if ! getent group minecraft > /dev/null; then
         requires_chown=true
         groupadd \
             --gid "${GID}" \
+            --non-unique \
             --system \
-            "${target_group_name}"
+            minecraft
     fi
 
-    if getent passwd "${UID}" > /dev/null 2>&1; then
-        user_name=$(getent passwd "${UID}" | cut -d: -f1)
-        
-        if [ "${user_name}" != "${target_user_name}" ]; then
-            echoerr "The user with UID '${ansi_g}${UID}${ansi_rst}' and name '${ansi_b}${user_name}${ansi_rst}' can not be used as the 'minecraft' user."
-            return 1
-        fi
-    else
+    if ! getent passwd minecraft > /dev/null; then
         requires_chown=true
         useradd \
             --gid "${GID}" \
             --home-dir /var/lib/minecraft \
             --no-create-home \
+            --non-unique \
             --system \
             --uid "${UID}" \
-            "${target_user_name}"
+            minecraft
     fi
 
     if [ $requires_chown = true ]; then
