@@ -349,6 +349,10 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
         chmod +x "${start_script}"
     fi
 
+    # These signals would end the shell of a start script while the server runs on. SIGQUIT asks Java for a thread dump,
+    # which it also prints when it starts with the signal ignored.
+    trap '' HUP QUIT
+
     # Make sure to use the correct start script for the installed modpack and version
     set -- "${start_script}" "${@:2}"
 
