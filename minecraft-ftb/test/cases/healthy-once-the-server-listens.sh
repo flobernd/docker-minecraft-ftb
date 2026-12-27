@@ -12,7 +12,7 @@ start_container
 wait_for_log "installer: installing version"
 
 deadline=$((SECONDS + 30))
-until [ "$(docker inspect --format '{{len .State.Health.Log}}' "${container}")" != "0" ]; do
+until [ "$(docker inspect --format '{{len .State.Health.Log}}' "${container}")" -gt 3 ]; do
     [ "${SECONDS}" -lt "${deadline}" ] || fail "The health check did not run during the installation."
     sleep 0.2
 done
