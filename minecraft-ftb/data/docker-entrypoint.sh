@@ -303,52 +303,39 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     restore_user_jvm_args_file
 
-    # Install modpack
+    # Install or upgrade modpack
 
     if [ "${local_pack_id}" -eq 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
         echo -e "Installing modpack version $(format_label "${target_version_name}" "${target_version_id}")"
 
-        # shellcheck disable=SC2012
-        if [ "${FORCE_REINSTALL}" != 1 ] && [ "$(ls -A . | wc -l)" -ne 0 ]; then
+        if [ "${FORCE_REINSTALL}" != 1 ] && [ -n "$(ls -A .)" ]; then
             echoerr "The destination directory is not empty. Installing the modpack could lead to data loss."
             echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
             exit 1
         fi
 
         get_and_run_installer "${target_pack_id}" "${target_version_id}"
-        local_pack_id="${target_pack_id}"
-        local_version_id="${target_version_id}"
-    fi
+    elif [ "${target_version_id}" -lt "${local_version_id}" ]; then
+        local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
 
-    # Query local version
-
-    local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
-
-    # Prevent modpack downgrade
-
-    if [ "${local_version_id}" -gt "${target_version_id}" ]; then
         echoerr "Detected downgrade from version " \
                 "$(format_label "${local_version_name}" "${local_version_id}") to" \
                 "$(format_label "${target_version_name}" "${target_version_id}")."
         echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
         exit 1
-    fi
+    elif [ "${target_version_id}" -gt "${local_version_id}" ]; then
+        local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
 
-    # Upgrade modpack
-
-    if [ "${local_version_id}" -lt "${target_version_id}" ]; then
         echo -e "Upgrading modpack from version " \
                 "$(format_label "${local_version_name}" "${local_version_id}") to" \
                 "$(format_label "${target_version_name}" "${target_version_id}")."
 
         get_and_run_installer "${target_pack_id}" "${target_version_id}"
-        local_version_id="${target_version_id}"
-        local_version_name="${target_version_name}"
     fi
 
     # Show info, if a newer version is available
 
-    if [ "${local_version_id}" -lt "${latest_version_id}" ]; then
+    if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
         echoinfo "A newer version $(format_label "${latest_version_name}" "${latest_version_id}") is available."
     fi
 
@@ -379,7 +366,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     export_user_jvm_args "${start_script}"
 
     echo -e "Starting modpack $(format_label "${modpack_name}" "${target_pack_id}")" \
-            "version $(format_label "${local_version_name}" "${local_version_id}")"
+            "version $(format_label "${target_version_name}" "${target_version_id}")"
 fi
 
 exec "$@"
