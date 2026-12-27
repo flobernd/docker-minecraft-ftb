@@ -27,11 +27,12 @@ sub answer {
 my $properties = -f 'server.properties' ? read_file('server.properties') : '';
 my ($password) = $properties =~ /^rcon\.password=(.+)$/m;
 my ($port) = $properties =~ /^rcon\.port=(\d+)$/m;
+my ($address) = $properties =~ /^server-ip=(\S+)$/m;
 $password = read_file('/stub/rcon-password') if -f '/stub/rcon-password';
 
 my $socket;
 if ($properties =~ /^enable-rcon=true$/m && defined $password) {
-    $socket = IO::Socket::INET->new(LocalPort => $port // 25575, Listen => 5, ReuseAddr => 1) or die "server: $!\n";
+    $socket = IO::Socket::INET->new(LocalAddr => $address // '0.0.0.0', LocalPort => $port // 25575, Listen => 5, ReuseAddr => 1) or die "server: $!\n";
 }
 print "server: Done\n";
 sleep if !$socket;
@@ -39,7 +40,8 @@ sleep if !$socket;
 while (my $client = $socket->accept()) {
     my $authenticated = 0;
     # Like the real server, close the connection when a read does not return exactly one packet.
-    while (sysread($client, my $packet, 1460)) {
+    # The pause lets two packets of a client that does not wait for the answer arrive together.
+    while (select(undef, undef, undef, 0.05) == 0 && sysread($client, my $packet, 1460)) {
         my ($length, $id, $type, $text) = unpack('l< l< l< Z*', $packet);
         last if $length != length($packet) - 4;
 

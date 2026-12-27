@@ -86,7 +86,9 @@ if (($properties{'enable-rcon'} // '') ne 'true') {
 }
 
 my $port = $properties{'rcon.port'} // 25575;
-my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port)
+# With 'server-ip', the server listens on this address alone.
+my $address = $properties{'server-ip'} || '127.0.0.1';
+my $socket = IO::Socket::INET->new(PeerAddr => $address, PeerPort => $port)
     or fail("The server does not listen on the RCON port $port yet: $!");
 
 send_packet($socket, LOGIN, $properties{'rcon.password'} // '');
@@ -103,7 +105,8 @@ if (@ARGV) {
 my $prompt = -t STDIN ? '> ' : '';
 print $prompt;
 while (my $command = <STDIN>) {
-    chomp $command;
+    # A script on Windows ends its lines with a carriage return, which the server takes for a part of the command.
+    $command =~ s/\r?\n\z//;
     run_command($socket, $command);
     print $prompt;
 }

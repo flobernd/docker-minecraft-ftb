@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Catches a start that opens the RCON port although nobody asked for it.
+# Catches a start that opens the RCON port without `ENABLE_RCON=1`.
 
 # shellcheck source-path=SCRIPTDIR source=../lib.sh
 source "$(dirname "$0")/../lib.sh"

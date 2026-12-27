@@ -403,7 +403,7 @@ set_property() {
     local other_lines
     other_lines=$(sed --regexp-extended "/^\s*$2\s*[=:]/d" "$1")
 
-    # Written in place, because a file that is a mount of its own can not be replaced.
+    # Written in place, because a file that is a mount of its own cannot be replaced.
     printf "%s\n" "${other_lines}" "$2=$3" > "$1"
 }
 

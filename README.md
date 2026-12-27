@@ -274,7 +274,8 @@ docker exec -it minecraft-ftb rcon
 
 The script exits with `1`, if RCON is not enabled, if the server does not listen yet or if the login fails. RCON does
 not report whether a command was successful, so the script exits with `0` after an unknown command and prints the
-message of the server. Minecraft joins the lines of an answer, for example of `help`, without line breaks.
+message of the server. Older versions of Minecraft join the lines of an answer, for example of `help`, without line
+breaks.
 
 The option sets `enable-rcon=true` in the `server.properties` file. If the file has no `rcon.password`, the container
 sets a random one and removes the access of other users of the host to the file. A password and a port (`rcon.port`)
@@ -283,6 +284,11 @@ that you set yourself stay as they are.
 > [!WARNING]
 > Other containers in the same Docker network can reach the RCON port (`25575` by default), and the password is the only
 > protection. Do not publish this port to the internet, because RCON is not encrypted.
+
+> [!WARNING]
+> Minecraft 1.12 and older runs a command from RCON next to its main thread. `save-all` can then skip a part of the world
+> and still answer `Saved the world`. Stop the container for a backup (see
+> [Upgrades and Backups](#upgrades-and-backups)).
 
 > [!NOTE]
 > With `0`, the container does not change the `server.properties` file. To turn RCON off again, also set
