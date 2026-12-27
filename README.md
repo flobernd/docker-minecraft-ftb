@@ -66,6 +66,20 @@ services:
 > It is recommended to pass the `--interactive`/`-i` switch (Docker) or use `stdin_open: true` (Docker Compose) to be able to use the
 > server console after attaching to the container.
 
+## Health
+
+The container has a health check that tests whether the server listens on its port. The `STATUS` column of `docker ps`
+shows the state, and this command prints it alone:
+
+```bash
+docker inspect --format '{{.State.Health.Status}}' minecraft-ftb
+```
+
+- `starting`: The modpack installs or the server boots. Failed checks do not count in the first 30 minutes.
+- `healthy`: The server listens on its port.
+- `unhealthy`: Three checks in a row failed, after the server was `healthy` or after the first 30 minutes. The state
+  returns to `healthy` as soon as a check succeeds.
+
 ## Environment
 
 ### `FTB_MODPACK_ID`
