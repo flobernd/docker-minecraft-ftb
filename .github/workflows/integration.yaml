@@ -33,7 +33,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          # FTB changes its API, its installer and its modpacks without a commit in this repository, so the tests run
+          # on Sunday in any case.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(date +%u)" = "7" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
