@@ -1,13 +1,6 @@
 #!/bin/bash
 
-# Parse actual port from server.properties, default 25565
-port=25565
-if [ -f /var/lib/minecraft/server.properties ]; then
-    val=$(grep -oP '^server-port=\K\d+' /var/lib/minecraft/server.properties)
-    if [ -n "$val" ]; then
-        port=$val
-    fi
-fi
+port=$(grep -soP '^server-port=\K\d+' /var/lib/minecraft/server.properties)
 
 # Check if server is listening
-echo > /dev/tcp/localhost/"$port"
+echo > /dev/tcp/localhost/"${port:-25565}"
