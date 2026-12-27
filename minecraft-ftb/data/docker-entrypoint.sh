@@ -118,10 +118,10 @@ query_latest_version_id() {
 
 # $1 = modpack info JSON payload
 # $2 = modpack version id
-# rt = modpack version info JSON payload
-query_version_info() {
-    # shellcheck disable=SC2155
-    local result=$(echo "$1" | jq -r ".versions[] | select(.id == $2)")
+# rt = modpack version name
+query_version_name() {
+    local result
+    result=$(echo "$1" | jq -r --arg id "$2" '.versions[] | select((.id | tostring) == $id) | .name')
 
     if [ -z "${result}" ]; then
         echoerr "Failed to query version info. Please check if the modpack version id [${ansi_g}$2${ansi_rst}] is correct."
@@ -280,8 +280,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # Query latest version
 
     latest_version_id=$(query_latest_version_id "${modpack_info}")
-    latest_version_info=$(query_version_info "${modpack_info}" "${latest_version_id}")
-    latest_version_name=$(echo "${latest_version_info}" | jq -r '.name')
+    latest_version_name=$(query_version_name "${modpack_info}" "${latest_version_id}")
 
     # Determine target version
 
@@ -293,8 +292,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
         fi
     fi
 
-    target_version_info=$(query_version_info "${modpack_info}" "${target_version_id}")
-    target_version_name=$(echo "${target_version_info}" | jq -r '.name')
+    target_version_name=$(query_version_name "${modpack_info}" "${target_version_id}")
 
     restore_user_jvm_args_file
 
@@ -317,8 +315,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Query local version
 
-    local_version_info=$(query_version_info "${modpack_info}" "${local_version_id}")
-    local_version_name=$(echo "${local_version_info}" | jq -r '.name')
+    local_version_name=$(query_version_name "${modpack_info}" "${local_version_id}")
 
     # Prevent modpack downgrade
 
