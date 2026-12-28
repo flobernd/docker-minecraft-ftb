@@ -202,7 +202,8 @@ if [ "$(id -u)" = "0" ]; then
     # The server can change each file in the volume, so 'root' runs nothing from it and writes nothing to it. The
     # environment stays as it is, because the second run of this script reads its variables.
     export HOME=/var/lib/minecraft
-    exec setpriv --reuid=minecraft --regid=minecraft --init-groups "$0" "$@"
+    # With `--no-new-privs`, no program with a setuid bit, such as `su`, gives the server or a mod another user.
+    exec setpriv --reuid=minecraft --regid=minecraft --init-groups --no-new-privs "$0" "$@"
 fi
 
 # A start script can run Java as the child of a shell, so the stop signal has to go to the whole process group. SIGTERM
