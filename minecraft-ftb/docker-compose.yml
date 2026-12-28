@@ -1,6 +1,6 @@
 services:
   minecraft-ftb:
-    image: flobernd/minecraft-ftb:latest
+    image: minecraft-ftb:dev
     build: ./data
     container_name: minecraft-ftb
     restart: unless-stopped
