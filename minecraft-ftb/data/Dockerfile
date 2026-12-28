@@ -4,7 +4,7 @@ FROM debian:trixie-slim
 
 ENV UID=99
 ENV GID=99
-ENV FTB_MODPACK_ID=0
+ENV FTB_MODPACK_ID=""
 ENV FTB_MODPACK_VERSION_ID=0
 ENV ACCEPT_MOJANG_EULA=0
 ENV USER_JVM_ARGS=""
@@ -22,8 +22,7 @@ RUN set -eux; \
         dumb-init \
         jq \
     ; \
-    rm -rf /var/lib/apt/lists/*; \
-    mkdir /var/lib/minecraft
+    rm -rf /var/lib/apt/lists/*
 
 # Entrypoint config
 

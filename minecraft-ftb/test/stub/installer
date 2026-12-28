@@ -1,6 +1,8 @@
 #!/bin/bash
 
-# Stands in for the FTB server installer. It leaves the same kinds of files behind, with the same modes.
+# Stands in for the FTB server installer. It leaves the same kinds of files behind, with the same modes. Like the
+# original, it compares the new version with the manifest and not with the files on the disk, and deletes the files that
+# change before it downloads the new ones.
 
 set -e
 
@@ -12,22 +14,42 @@ fi
 
 IFS=_ read -r _ pack_id version_id <<< "$(basename "$0")"
 
-if [ -f /stub/installer-fails ]; then
-    echo "partial" > partial.jar
-    echo "installer: a download failed"
-    exit 1
-fi
-
 echo "installer: installing version ${version_id} as uid $(id -u)"
 
-mkdir -p config jre/21/bin mods
-echo "version=${version_id}" > config/pack.toml
-echo "version=${version_id}" > mods/pack.jar
-cp /stub/server jre/21/bin/java
-chmod 0755 jre/21/bin/java
+new_files=$(curl "https://api.feed-the-beast.com/v1/modpacks/public/modpack/${pack_id}/${version_id}" \
+    | jq '[.files[] | {name, path, hash: .sha1}]')
+old_files="[]"
+if [ -f .manifest.json ] && [ "$(jq '.versionId' .manifest.json)" != "${version_id}" ]; then
+    old_files=$(jq '.files' .manifest.json)
+fi
+
+# $1 = files, $2 = files to leave out
+subtract() {
+    jq --null-input --raw-output --argjson files "$1" --argjson others "$2" \
+        '$files - $others | .[] | "\(.path)/\(.name) \(.hash)"'
+}
+
+known_files=$(jq '[.[] | {name, path, hash}]' <<< "${old_files}")
+subtract "${known_files}" "${new_files}" | while read -r file _; do rm -f "${file}"; done
+subtract "${new_files}" "${known_files}" | while read -r file hash
+do
+    if [ -f /stub/installer-fails ] && [ "$(basename "${file}")" = "$(cat /stub/installer-fails)" ]; then
+        echo "installer: the download of ${file} failed"
+        exit 1
+    fi
+    mkdir -p "$(dirname "${file}")"
+    echo "version=${hash}" > "${file}"
+done
+
+mkdir -p jre/21/bin
+# Like the original, keep a Java that is there.
+if [ ! -x jre/21/bin/java ]; then
+    cp /stub/server jre/21/bin/java
+    chmod 0755 jre/21/bin/java
+fi
 
 # shellcheck disable=SC1091
 source /stub/loader
 
-printf '{"id": %s, "name": "Pack", "versionName": "%s.0", "versionId": %s}\n' \
-    "${pack_id}" "${version_id}" "${version_id}" > .manifest.json
+jq --null-input --argjson id "${pack_id}" --argjson version "${version_id}" --argjson files "${new_files}" \
+    '{id: $id, name: "Pack", versionName: "\($version).0", versionId: $version, files: $files}' > .manifest.json

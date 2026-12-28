@@ -90,3 +90,13 @@ in_volume() {
         --volume "${container}:/var/lib/minecraft" \
         "${IMAGE}" -c "$1"
 }
+
+# Sets the mods that a version of the modpack holds.
+#
+# $1 = version id
+# $@ = mods as <file name>=<hash>
+set_mods() {
+    jq --null-input '
+        {status: "success", files: [$ARGS.positional[] | split("=") | {path: "./mods", name: .[0], sha1: .[1]}]}
+    ' --args "${@:2}" > "${stub}/files-$1.json"
+}

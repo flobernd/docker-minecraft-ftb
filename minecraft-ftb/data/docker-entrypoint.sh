@@ -3,6 +3,8 @@
 set -o pipefail
 set -o nounset
 set -e
+# Bash clears `set -e` inside of `$(...)` otherwise.
+shopt -s inherit_errexit
 
 ansi_rst="\e[0m"
 ansi_b="\e[94m"
@@ -10,28 +12,23 @@ ansi_g="\e[92m"
 ansi_r="\e[31m"
 
 echoerr() {
-    echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2;
+    echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2
 }
 
 echoinfo() {
     echo -e "${ansi_b}INFO:${ansi_rst} $*"
 }
 
+# $1 = name
+# $2 = id
+# rt = label for the log
+format_label() {
+    echo "'${ansi_b}$1${ansi_rst}' [${ansi_g}$2${ansi_rst}]"
+}
+
 check_environment() {
-    local mandatory=(
-        "FTB_MODPACK_ID"
-    )
-
-    local missing=false
-    for value in "${mandatory[@]}"
-    do
-        if [ -z "${!value}" ]; then
-            missing=true
-            echoerr "Missing mandatory environment variable: '${ansi_b}${value}${ansi_rst}'"
-        fi
-    done
-
-    if [ "${missing}" = true ]; then
+    if [ -z "${FTB_MODPACK_ID}" ]; then
+        echoerr "Missing mandatory environment variable: '${ansi_b}FTB_MODPACK_ID${ansi_rst}'"
         return 1
     fi
 }
@@ -86,81 +83,182 @@ setup_minecraft_directory() {
 }
 
 # $1 = modpack id
+# $2 = number of retries
 # rt = modpack info JSON payload
 fetch_modpack_info() {
-    local response
-    response=$(curl --fail --connect-timeout 30 --max-time 30 --retry 3 --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1") || exit $?
-
-    if [ -z "${response}" ] || [ "$(echo "${response}" | jq -r '.status')" != "success" ]; then
-        echoerr "Failed to fetch modpack info. Please check if the modpack id [${ansi_g}$1${ansi_rst}] is correct."
-        echoerr "$(echo "${response}" | jq -r '.message')"
-        return 1
-    fi
-
-    echo "${response}"
+    curl --fail --max-time 30 --retry "$2" --retry-delay 5 --no-progress-meter "https://api.feed-the-beast.com/v1/modpacks/public/modpack/$1" \
+        | jq --exit-status 'select(.status == "success")'
 }
 
 # $1 = modpack info JSON payload
-# rt = latest modpack version id
+# rt = id of the latest public release, or '0' without one
 query_latest_version_id() {
-    # shellcheck disable=SC2155
-    local result=$(echo "$1" | jq -r '[.versions | sort_by(.updated) | reverse | .[] | select((.type | ascii_downcase == "release") and .private == false) | .id][0]')
-
-    if [ -z "${result}" ]; then
-        echoerr "The selected modpack does not have a public release."
-        return 1
-    fi
-
-    echo "${result}"
+    echo "$1" | jq '[.versions[] | select((.type | ascii_downcase) == "release" and .private == false) | .id] | max // 0'
 }
 
 # $1 = modpack info JSON payload
 # $2 = modpack version id
-# rt = modpack version info JSON payload
-query_version_info() {
-    # shellcheck disable=SC2155
-    local result=$(echo "$1" | jq -r ".versions[] | select(.id == $2)")
+# rt = label of the version for the log
+query_version_label() {
+    local result
+    result=$(echo "$1" | jq -r --arg id "$2" '.versions[] | select((.id | tostring) == $id) | .name')
+
+    # A name only serves the log, so an installed version that the API dropped from its list still starts.
+    if [ -z "${result}" ] && [ "$2" = "${local_version_id}" ] && [ "${needs_install}" = false ]; then
+        result="unknown"
+    fi
 
     if [ -z "${result}" ]; then
         echoerr "Failed to query version info. Please check if the modpack version id [${ansi_g}$2${ansi_rst}] is correct."
         return 1
     fi
 
-    echo "${result}"
+    format_label "${result}" "$2"
+}
+
+# The manifest is the last file that the installer writes, and the installer itself is removed after its run. So an
+# installer that is newer than the manifest has failed or was stopped.
+#
+# rt = versions whose installation did not finish
+list_unfinished_versions() {
+    local prefix="/var/lib/minecraft/serverinstall_${FTB_MODPACK_ID}_"
+
+    local installer
+    for installer in "${prefix}"*
+    do
+        if [ "${installer}" -nt /var/lib/minecraft/.manifest.json ]; then
+            echo "${installer#"${prefix}"}"
+        fi
+    done
+}
+
+# Makes the manifest fit the files of the server after an installation that did not finish. The installer compares the
+# manifest with the new version: it deletes the files that only the manifest names, and downloads the ones whose hash
+# differs. So each file that the unfinished version changed, added or removed gets an empty hash here.
+#
+# $1 = unfinished version id
+repair_manifest() {
+    local manifest="/var/lib/minecraft/.manifest.json"
+
+    # Without this list, each file counts as changed.
+    local version_info
+    if ! version_info=$(fetch_modpack_info "${FTB_MODPACK_ID}/$1" 3); then
+        echoinfo "The FTB API has no list of the files of version [${ansi_g}$1${ansi_rst}]. Files that only this version has stay, so please check the 'mods' folder."
+        version_info="{}"
+    fi
+
+    # The version '0' lets the installer compare the files also when it installs the version from before the update.
+    # shellcheck disable=SC2016
+    local filter='
+        (.[0].files // []) as $installed
+        | [.[1].files // [] | .[] | select(.clientonly | not) | {name, path, hash: .sha1}] as $unfinished
+        | {
+            id: $id,
+            versionId: 0,
+            installedVersionId: (.[0] | .installedVersionId // .versionId // 0),
+            files: (
+                $installed + $unfinished
+                | group_by("\(.path)/\(.name)")
+                | map(if length > 1 and .[0].hash == .[1].hash then .[0] else .[0] + {hash: ""} end)
+            )
+        }'
+
+    { cat "${manifest}" 2> /dev/null || echo "{}"; echo "${version_info}"; } \
+        | jq --slurp --argjson id "${FTB_MODPACK_ID}" "${filter}" > "${manifest}.new"
+
+    # The unfinished installer has to stay newer than the manifest until an installation succeeds.
+    touch --date "@0" "${manifest}.new"
+    mv "${manifest}.new" "${manifest}"
+}
+
+# Images before v1.3.4 used an installer that kept its manifest in `version.json`. The FTB installer only reads
+# `.manifest.json`, and without it an upgrade leaves each old mod next to the new one.
+convert_version_json() {
+    local source="/var/lib/minecraft/version.json"
+    local manifest="/var/lib/minecraft/.manifest.json"
+
+    # Some modpacks ship a `version.json` of their own, which has no ids.
+    if [ -f "${manifest}" ] || ! jq --exit-status '(.parent | numbers) and (.id | numbers)' "${source}" > /dev/null 2>&1; then
+        return 0
+    fi
+
+    jq '{
+        id: .parent,
+        versionId: .id,
+        files: [.files[] | select(.clientonly | not) | {name, path, hash: .sha1}]
+    }' "${source}" > "${manifest}.new"
+
+    # An installer that is newer than the manifest marks an installation that did not finish.
+    touch --reference "${source}" "${manifest}.new"
+    mv "${manifest}.new" "${manifest}"
+}
+
+# Sets 'local_pack_id' and 'local_version_id', which are '0' without an installed modpack.
+read_local_ids() {
+    local manifest="/var/lib/minecraft/.manifest.json"
+
+    if [ ! -f "${manifest}" ]; then
+        local_pack_id=0
+        local_version_id=0
+    elif ! { read -r local_pack_id && read -r local_version_id; } \
+        < <(jq ".id, (.installedVersionId // .versionId) | numbers" "${manifest}"); then
+        echoerr "A modpack is already installed, but its '.manifest.json' could not be parsed."
+        echoerr "Restore a backup into an empty folder. Without a backup, delete the file, set 'FTB_MODPACK_VERSION_ID' to the installed version and 'FORCE_REINSTALL' to '1', and retry."
+        return 1
+    fi
 }
 
 # $1 = modpack id
 # $2 = modpack version id
 get_and_run_installer() {
-    set -e
-
-    # shellcheck disable=SC2155
-    local architecture="$([ "$(uname -m)" == "x86_64" ] && echo "linux" || echo "arm/linux")"
+    local architecture="linux"
+    if [ "$(uname -m)" != "x86_64" ]; then
+        architecture="arm/linux"
+    fi
 
     local pack_url="https://api.feed-the-beast.com/v1/modpacks/public/modpack/${1}/${2}/server/${architecture}"
     local pack_installer="/var/lib/minecraft/serverinstall_${1}_${2}"
 
-    # Download the installer
+    # A partial download must not end up in the volume, where it would mark an installation that did not finish.
+    local download="/tmp/serverinstall"
     local content_type
-    content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${pack_installer}" "${pack_url}") || return $?
+    content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${download}" "${pack_url}")
 
     if [ "$content_type" != "application/octet-stream" ]; then
         echoerr "Failed to download the modpack installer. Unexpected response from server."
 
         if [ "$content_type" = "application/json" ]; then
-            # shellcheck disable=SC2155
-            echoerr "$(jq -r '.message' "${pack_installer}")"
+            echoerr "$(jq -r '.message' "${download}")"
         fi
-        
-        rm "${pack_installer}"
+
         return 1
     fi
 
-    chmod +x "${pack_installer}"
+    local unfinished_versions
+    unfinished_versions=$(list_unfinished_versions)
+
+    chmod +x "${download}"
+    mv "${download}" "${pack_installer}"
+
+    if [ -n "${unfinished_versions}" ]; then
+        # The installer keeps a Java that it finds, also one that it has not extracted completely.
+        rm -rf /var/lib/minecraft/jre
+    fi
+
+    local version
+    for version in ${unfinished_versions}
+    do
+        # A repeated installation goes on where the unfinished one stopped.
+        if [ "${version}" != "$2" ]; then
+            echoinfo "The installation of version [${ansi_g}${version}${ansi_rst}] did not finish. The files that it changed are replaced."
+            repair_manifest "${version}"
+        fi
+    done
 
     # Install- or update the modpack
     "${pack_installer}" --auto --force
-    rm "${pack_installer}"
+    # A failed run for another version can have left its file behind as well.
+    rm "/var/lib/minecraft/serverinstall_${1}_"*
 }
 
 locate_start_script() {
@@ -168,15 +266,14 @@ locate_start_script() {
 
     # With both files present, `start.sh` is a leftover of the installer that images before v1.3.4 used. It still
     # launches the mod loader from before the upgrade that wrote `run.sh`.
-    if [ -f "${path}/run.sh" ]; then
-        echo "${path}/run.sh"
-        return 0
-    fi
-
-    if [ -f "${path}/start.sh" ]; then
-        echo "${path}/start.sh"
-        return 0
-    fi
+    local name
+    for name in run.sh start.sh
+    do
+        if [ -f "${path}/${name}" ]; then
+            echo "${path}/${name}"
+            return 0
+        fi
+    done
 
     echoerr "Failed to locate 'start.sh' or 'run.sh' script."
     echoerr "Please open an issue here: https://github.com/flobernd/docker-minecraft-ftb"
@@ -237,115 +334,113 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     check_tty
     check_environment
 
-    manifest_found=false
-    local_pack_id=0
-    local_version_id=0
     target_pack_id="${FTB_MODPACK_ID}"
     target_version_id="${FTB_MODPACK_VERSION_ID:=0}"
 
     # Parse local modpack info
 
-    if [ -f /var/lib/minecraft/version.json ]; then
-        local_pack_id=$(jq '.parent' /var/lib/minecraft/version.json)
-        local_version_id=$(jq '.id' /var/lib/minecraft/version.json)
-        manifest_found=true
+    # Release 1.4.2 can leave a part of an installer that it never ran, because it sets this bit after the download.
+    find /var/lib/minecraft -maxdepth 1 -name "serverinstall_*" ! -perm /111 -delete
+
+    convert_version_json
+    read_local_ids
+
+    if [ "${local_pack_id}" != 0 ] && [ "${local_pack_id}" != "${target_pack_id}" ]; then
+        echoerr "A modpack is already installed, but the modpack id [${ansi_g}${local_pack_id}${ansi_rst}] does not" \
+                "match the configured modpack id [${ansi_g}${target_pack_id}${ansi_rst}]."
+        exit 1
     fi
 
-    if [ -f /var/lib/minecraft/.manifest.json ]; then
-        local_pack_id=$(jq '.id' /var/lib/minecraft/.manifest.json)
-        local_version_id=$(jq '.versionId' /var/lib/minecraft/.manifest.json)
-        manifest_found=true
+    # Without a pinned version, an installed modpack keeps its version. From here on, '0' asks for the latest release.
+
+    if [ "${target_version_id}" == 0 ] && [ "${AUTO_UPDATE}" != 1 ]; then
+        target_version_id="${local_version_id}"
     fi
 
-    if [ $manifest_found = true ]; then
-        if [ -z "${local_pack_id}" ] || [ -z "${local_version_id}" ]; then
-            echoerr "A modpack is already installed, but the '.manifest.json' or 'version.json' could not be parsed."
-            exit 1
-        fi
-
-        if [ "${local_pack_id}" -ne "${target_pack_id}" ]; then
-            echoerr "A modpack is already installed, but the modpack id [${ansi_g}${local_pack_id}${ansi_rst}] does not " \
-                    "match the configured modpack id [${ansi_g}${target_pack_id}${ansi_rst}]."
-            exit 1
-        fi
+    needs_install=false
+    if [ "${local_version_id}" == 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
+        needs_install=true
+    # The installer deletes the files that change before it downloads the new ones, and a server without some of its mods
+    # can damage the world.
+    elif [ -n "$(list_unfinished_versions)" ]; then
+        needs_install=true
     fi
-
-    # Fetch modpack info
-
-    modpack_info=$(fetch_modpack_info "${target_pack_id}")
-    modpack_name=$(echo "${modpack_info}" | jq -r '.name')
-
-    echo -e "Selected modpack '${ansi_b}${modpack_name}${ansi_rst}' [${ansi_g}${target_pack_id}${ansi_rst}]"
-
-    # Query latest version
-
-    latest_version_id=$(query_latest_version_id "${modpack_info}")
-    latest_version_info=$(query_version_info "${modpack_info}" "${latest_version_id}")
-    latest_version_name=$(echo "${latest_version_info}" | jq -r '.name')
-
-    # Determine target version
-
-    if [ "${target_version_id}" == 0 ]; then
-        if [ "${local_pack_id}" -eq 0 ] || [ "${AUTO_UPDATE}" == 1 ]; then
-            target_version_id=${latest_version_id}
-        else
-            target_version_id=${local_version_id}
-        fi
-    fi
-
-    target_version_info=$(query_version_info "${modpack_info}" "${target_version_id}")
-    target_version_name=$(echo "${target_version_info}" | jq -r '.name')
 
     restore_user_jvm_args_file
 
-    # Install modpack
+    # Fetch modpack info
 
-    if [ "${local_pack_id}" -eq 0 ] || [ "${FORCE_REINSTALL}" == 1 ]; then
-        echo -e "Installing modpack version '${ansi_b}${target_version_name}${ansi_rst}' [${ansi_g}${target_version_id}${ansi_rst}]"
+    retries=3
+    if [ "${needs_install}" = false ] && [ "${target_version_id}" == "${local_version_id}" ]; then
+        # The answer only adds names and a hint to the log, which is not worth a longer wait.
+        retries=0
+    fi
 
-        # shellcheck disable=SC2012
-        if [ "${FORCE_REINSTALL}" != 1 ] && [ "$(ls -A . | wc -l)" -ne 0 ]; then
+    if ! modpack_info=$(fetch_modpack_info "${target_pack_id}" "${retries}"); then
+        if [ "${needs_install}" = true ] ||
+           { [ "${target_version_id}" != 0 ] && [ "${target_version_id}" != "${local_version_id}" ]; }; then
+            echoerr "Failed to fetch modpack info. Please check the modpack id [${ansi_g}${target_pack_id}${ansi_rst}] and the network connection."
+            exit 1
+        fi
+
+        echoinfo "Failed to fetch modpack info. The installed version starts without a check for updates."
+
+        # Without a list of versions, the installed one stays, and the log shows no names.
+        modpack_info='{"name": "unknown", "versions": []}'
+    fi
+
+    modpack_label=$(format_label "$(echo "${modpack_info}" | jq -r '.name')" "${target_pack_id}")
+
+    echo -e "Selected modpack ${modpack_label}"
+
+    # Determine target version
+
+    latest_version_id=$(query_latest_version_id "${modpack_info}")
+
+    if [ "${target_version_id}" == 0 ]; then
+        # The installed version can be newer than the latest release, as a beta or as a release that FTB withdrew.
+        target_version_id=$((latest_version_id > local_version_id ? latest_version_id : local_version_id))
+
+        if [ "${target_version_id}" == 0 ]; then
+            echoerr "The selected modpack does not have a public release."
+            exit 1
+        fi
+    fi
+
+    target_version_label=$(query_version_label "${modpack_info}" "${target_version_id}")
+
+    # Install or upgrade modpack
+
+    if [ "${target_version_id}" -lt "${local_version_id}" ] && [ "${FORCE_REINSTALL}" != 1 ]; then
+        local_version_label=$(query_version_label "${modpack_info}" "${local_version_id}")
+
+        echoerr "Detected downgrade from version ${local_version_label} to ${target_version_label}."
+        echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
+        exit 1
+    elif [ "${needs_install}" = true ]; then
+        echo -e "Installing modpack version ${target_version_label}"
+
+        # The installer is only downloaded after this check, so an unfinished version marks files of an earlier try.
+        if [ "${local_version_id}" == 0 ] && [ "${FORCE_REINSTALL}" != 1 ] &&
+           [ -n "$(ls -A .)" ] && [ -z "$(list_unfinished_versions)" ]; then
             echoerr "The destination directory is not empty. Installing the modpack could lead to data loss."
             echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
             exit 1
         fi
 
         get_and_run_installer "${target_pack_id}" "${target_version_id}"
-        local_pack_id="${target_pack_id}"
-        local_version_id="${target_version_id}"
-    fi
+    elif [ "${target_version_id}" -gt "${local_version_id}" ]; then
+        local_version_label=$(query_version_label "${modpack_info}" "${local_version_id}")
 
-    # Query local version
-
-    local_version_info=$(query_version_info "${modpack_info}" "${local_version_id}")
-    local_version_name=$(echo "${local_version_info}" | jq -r '.name')
-
-    # Prevent modpack downgrade
-
-    if [ "${local_version_id}" -gt "${target_version_id}" ]; then
-        echoerr "Detected downgrade from version " \
-                "'${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}] to" \
-                "'${ansi_b}${target_version_name}${ansi_rst}' [${ansi_g}${target_version_id}${ansi_rst}]."
-        echoerr "To continue, set the 'FORCE_REINSTALL' environment variable to '1' and retry."
-        exit 1
-    fi
-
-    # Upgrade modpack
-
-    if [ "${local_version_id}" -lt "${target_version_id}" ]; then
-        echo -e "Upgrading modpack from version " \
-                "'${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}] to" \
-                "'${ansi_b}${target_version_name}${ansi_rst}' [${ansi_g}${target_version_id}${ansi_rst}]."
+        echo -e "Upgrading modpack from version ${local_version_label} to ${target_version_label}."
 
         get_and_run_installer "${target_pack_id}" "${target_version_id}"
-        local_version_id="${target_version_id}"
-        local_version_name="${target_version_name}"
     fi
 
     # Show info, if a newer version is available
 
-    if [ "${local_version_id}" -lt "${latest_version_id}" ]; then
-        echoinfo "A newer version '${ansi_b}${latest_version_name}${ansi_rst}' [${ansi_g}${latest_version_id}${ansi_rst}] is available."
+    if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
+        echoinfo "A newer version $(query_version_label "${modpack_info}" "${latest_version_id}") is available."
     fi
 
     # Accept Mojang EULA
@@ -356,7 +451,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     # Start modpack
 
-    start_script=$(locate_start_script) || exit $?
+    start_script=$(locate_start_script)
 
     # The FTB installer writes `start.sh` without the executable bit. With `--user`, an executable script can belong to
     # another user, and chmod would fail on it.
@@ -374,8 +469,7 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # The installer starts Java as well, for the mod loader, and must not get the arguments of the server.
     export_user_jvm_args "${start_script}"
 
-    echo -e "Starting modpack '${ansi_b}${modpack_name}${ansi_rst}' [${ansi_g}${target_pack_id}${ansi_rst}]" \
-            "version '${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}]"
+    echo -e "Starting modpack ${modpack_label} version ${target_version_label}"
 fi
 
 exec "$@"
