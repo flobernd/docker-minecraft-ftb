@@ -4,6 +4,8 @@ on: # yamllint disable-line rule:truthy
   push:
     tags:
       - 'v*'
+  # A run on the newest tag builds the release again with the security updates of Debian. It moves `latest`.
+  workflow_dispatch:
 
 permissions:
   contents: read
