@@ -1,0 +1,95 @@
+name: Integration
+
+on: # yamllint disable-line rule:truthy
+  schedule:
+    # GitHub can drop a run at the start of an hour, when many schedules begin.
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+
+    steps:
+      - name: Check for new commits since last successful run
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # FTB changes its API, its installer and its modpacks without a commit in this repository, so the tests run
+          # on Sunday in any case.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(date +%u)" = "7" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          last_sha=$(gh run list \
+            --repo "${{ github.repository }}" \
+            --workflow=integration.yaml \
+            --branch=master \
+            --status=completed \
+            --limit=1 \
+            --json conclusion,headSha \
+            --jq '.[0] | select(.conclusion == "success") | .headSha')
+
+          if [ "${last_sha}" = "${{ github.sha }}" ]; then
+            echo "No new commits since last successful run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "New commits detected (last: ${last_sha:-none}, current: ${{ github.sha }})"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+
+    needs: preflight
+    if: needs.preflight.outputs.skip != 'true'
+    timeout-minutes: 90
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The start script of a server depends on its mod loader, so each kind of loader has a modpack here.
+        include:
+          - name: Fabric
+            test: start-and-stop.sh
+            args: '109'
+          - name: Forge 1.7
+            test: start-and-stop.sh
+            args: '23'
+          - name: Forge 1.18
+            test: start-and-stop.sh
+            args: '100'
+          - name: NeoForge 1.21
+            test: start-and-stop.sh
+            args: '126'
+          - name: NeoForge 26
+            test: start-and-stop.sh
+            args: '135'
+          - name: Version changes
+            test: change-version.sh
+            args: 126 100172 100236
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Build
+        run: docker build --tag minecraft-ftb:test ./minecraft-ftb/data
+
+      - name: Test
+        run: ./minecraft-ftb/test/integration/${{ matrix.test }} minecraft-ftb:test ${{ matrix.args }}
