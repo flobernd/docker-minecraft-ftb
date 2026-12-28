@@ -179,6 +179,17 @@ To start the container without `root`, pass the `--user <uid>:<gid>` switch (Doc
 > user. Docker creates missing folders and new volumes as `root`, and the installation fails in them. For an existing
 > server, give all files to that user first: `sudo chown -R <uid>:<gid> /docker_data/minecraft`.
 
+## Reducing Capabilities
+
+The container needs four of the capabilities that Docker gives it by default. To take the others away, add these
+switches:
+
+```bash
+--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETGID --cap-add SETUID
+```
+
+With `--user`, `--cap-drop ALL` alone is enough.
+
 ## License
 
 Docker Minecraft FTB is licensed under the MIT license.
