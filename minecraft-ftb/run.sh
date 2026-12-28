@@ -9,4 +9,4 @@ docker run -it --rm --name minecraft-ftb \
     -e "USER_JVM_ARGS=-Xms1G -Xmx4G" \
     -p "25565:25565" \
     --stop-timeout=60 \
-    flobernd/minecraft-ftb
+    minecraft-ftb:dev
