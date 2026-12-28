@@ -11,6 +11,9 @@ ansi_b="\e[94m"
 ansi_g="\e[92m"
 ansi_r="\e[31m"
 
+overlay_list="/var/lib/minecraft/.overlay-files"
+removal_list="/overlay/remove.txt"
+
 echoerr() {
     echo -e "${ansi_r}ERROR:${ansi_rst} $*" 1>&2
 }
@@ -309,6 +312,90 @@ export_user_jvm_args() {
     export _JAVA_OPTIONS="${USER_JVM_ARGS}"
 }
 
+# rt = files in '/overlay' as sorted paths relative to that folder
+list_overlay_files() {
+    if [ ! -d /overlay ]; then
+        return 0
+    fi
+
+    # A Kubernetes ConfigMap mount holds links, and keeps the files behind them in folders that start with '..'.
+    # A broken link has to be on the list, so that the copy fails and names it. '-type f' would skip it.
+    find -L /overlay -name '..*' -prune -o ! -type d ! -path "${removal_list}" -printf '%P\n' | sort
+}
+
+# rt = files of the modpack as sorted paths relative to the server folder
+list_modpack_files() {
+    jq -r '.files[] | "\(.path)/\(.name)" | gsub("/+"; "/") | ltrimstr("./")' /var/lib/minecraft/.manifest.json | sort
+}
+
+# rt = paths in the server folder that match a line in '/overlay/remove.txt'
+list_unwanted_files() {
+    if [ ! -f "${removal_list}" ]; then
+        return 0
+    fi
+
+    local pattern
+    awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/' "${removal_list}" | while read -r pattern
+    do
+        # Many mods have brackets in their file name, so a bracket stands for itself here.
+        compgen -G "${pattern//\[/\\[}" || true
+    done
+}
+
+apply_overlay() {
+    local overlay_files
+    overlay_files=$(list_overlay_files)
+
+    # Docker creates an empty folder for a missing bind mount source. Without the mods of the user, the server would
+    # delete their blocks from the world.
+    if [ -z "${overlay_files}" ] && [ ! -f "${removal_list}" ]; then
+        return 0
+    fi
+
+    # A copy that left the overlay goes, because it can be another version of a mod in the overlay. A path of the modpack
+    # stays, because the server would lack that file, and a reinstallation can have restored it.
+    local stale_files=""
+    if [ -f "${overlay_list}" ]; then
+        stale_files=$(comm -23 "${overlay_list}" <(echo "${overlay_files}") | comm -23 - <(list_modpack_files))
+    fi
+
+    # On its own line, so that a list which cannot be read stops the start.
+    local unwanted_files
+    unwanted_files=$(list_unwanted_files)
+
+    local file
+    printf '%s\n' "${stale_files}" "${unwanted_files}" \
+        | sort --unique \
+        | comm -23 - <(echo "${overlay_files}") \
+        | while IFS="" read -r file
+    do
+        # A pattern can match a folder, and a copy can have failed because a folder has the name of the file.
+        if [ -f "${file}" ]; then
+            rm --verbose -- "${file}"
+        fi
+    done
+
+    # The list comes first, so that it also holds the files of a copy that fails halfway.
+    echo "${overlay_files}" > "${overlay_list}"
+
+    if [ -z "${overlay_files}" ]; then
+        return 0
+    fi
+
+    local files
+    mapfile -t files <<< "${overlay_files}"
+
+    # With the mode of a read-only source, neither the server nor the next start could write to the copy.
+    (cd /overlay && cp --no-preserve=mode --parents --target-directory=/var/lib/minecraft -- "${files[@]}")
+
+    # Some modpacks ship a mod that replaces `server.properties` with this file on the first start of the server.
+    if [ -f /overlay/server.properties ] && [ -f /var/lib/minecraft/default-server.properties ]; then
+        cp /overlay/server.properties /var/lib/minecraft/default-server.properties
+    fi
+
+    echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
+}
+
 if [ "$(id -u)" = "0" ]; then
     # Bash gets a stop signal alone here, and would go on with the start when the current command ends.
     trap 'exit 130' INT TERM
@@ -442,6 +529,10 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     if [ "${target_version_id}" -lt "${latest_version_id}" ]; then
         echoinfo "A newer version $(query_version_label "${modpack_info}" "${latest_version_id}") is available."
     fi
+
+    # Copy the overlay
+
+    apply_overlay
 
     # Accept Mojang EULA
 
