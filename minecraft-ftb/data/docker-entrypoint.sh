@@ -425,13 +425,14 @@ setup_rcon() {
     local file
     for file in "${files[@]}"
     do
+        # The password opens the console, so other users of the host must not read it.
+        chmod o= "${file}" || echoinfo "Other users of the host may be able to read the RCON password in '${file}'."
+
         if ! grep --quiet '^enable-rcon=true' "${file}"; then
             set_property "${file}" enable-rcon true
         fi
 
         if ! grep --quiet --extended-regexp '^\s*rcon\.password\s*[=:]\s*\S' "${file}"; then
-            # The password opens the console, so other users of the host must not read it.
-            chmod o= "${file}"
             set_property "${file}" rcon.password "$(od --address-radix=n --format=x1 --read-bytes=16 /dev/urandom | tr -d ' \n')"
         fi
     done

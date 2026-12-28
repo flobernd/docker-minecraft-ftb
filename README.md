@@ -278,12 +278,13 @@ message of the server. Older versions of Minecraft join the lines of an answer, 
 breaks.
 
 The option sets `enable-rcon=true` in the `server.properties` file. If the file has no `rcon.password`, the container
-sets a random one and removes the access of other users of the host to the file. A password and a port (`rcon.port`)
-that you set yourself stay as they are.
+sets a random one. A password and a port (`rcon.port`) that you set yourself stay as they are. In both cases, the
+container removes the access of other users of the host to the file.
 
 > [!WARNING]
-> Other containers in the same Docker network can reach the RCON port (`25575` by default), and the password is the only
-> protection. Do not publish this port to the internet, because RCON is not encrypted.
+> Other containers in the same Docker network and each user of the host can reach the RCON port (`25575` by default), and
+> the password is the only protection. Do not publish this port, because RCON is not encrypted and `docker exec` works
+> without it. If a program on the host needs a fixed port, use `-p 127.0.0.1:25575:25575`.
 
 > [!WARNING]
 > Minecraft 1.12 and older runs a command from RCON next to its main thread. `save-all` can then skip a part of the world
