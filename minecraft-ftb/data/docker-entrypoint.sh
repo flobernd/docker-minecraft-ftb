@@ -396,6 +396,48 @@ apply_overlay() {
     echoinfo "Files copied from '${ansi_b}/overlay${ansi_rst}': ${#files[@]}"
 }
 
+# $1 = file
+# $2 = key
+# $3 = value
+set_property() {
+    local other_lines
+    other_lines=$(sed --regexp-extended "/^\s*$2\s*[=:]/d" "$1")
+
+    # Written in place, because a file that is a mount of its own cannot be replaced.
+    printf "%s\n" "${other_lines}" "$2=$3" > "$1"
+}
+
+setup_rcon() {
+    if [ "${ENABLE_RCON}" != 1 ]; then
+        return 0
+    fi
+
+    local files=("/var/lib/minecraft/server.properties")
+    if [ ! -f "${files[0]}" ]; then
+        touch "${files[0]}"
+    fi
+
+    # Some modpacks ship a mod that replaces `server.properties` with this file on the first start of the server.
+    if [ -f /var/lib/minecraft/default-server.properties ]; then
+        files+=("/var/lib/minecraft/default-server.properties")
+    fi
+
+    local file
+    for file in "${files[@]}"
+    do
+        # The password opens the console, so other users of the host must not read it.
+        chmod o= "${file}" || echoinfo "Other users of the host may be able to read the RCON password in '${file}'."
+
+        if ! grep --quiet '^enable-rcon=true' "${file}"; then
+            set_property "${file}" enable-rcon true
+        fi
+
+        if ! grep --quiet --extended-regexp '^\s*rcon\.password\s*[=:]\s*\S' "${file}"; then
+            set_property "${file}" rcon.password "$(od --address-radix=n --format=x1 --read-bytes=16 /dev/urandom | tr -d ' \n')"
+        fi
+    done
+}
+
 if [ "$(id -u)" = "0" ]; then
     # Bash gets a stop signal alone here, and would go on with the start when the current command ends.
     trap 'exit 130' INT TERM
@@ -540,6 +582,10 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     if [ "${ACCEPT_MOJANG_EULA:=0}" == 1 ] && ! grep -qs '^eula=true' eula.txt; then
         printf "eula=true\n" > eula.txt
     fi
+
+    # Enable the remote console
+
+    setup_rcon
 
     # Start modpack
 

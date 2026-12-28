@@ -38,6 +38,7 @@
 *.fish     text eol=lf
 *.sh       text eol=lf
 *.zsh      text eol=lf
+minecraft-ftb/data/rcon   text eol=lf
 minecraft-ftb/test/stub/* text eol=lf
 
 # Text files where line endings should be preserved

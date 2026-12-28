@@ -1,0 +1,62 @@
+#!/usr/bin/perl
+
+# Stands in for Java with a Minecraft server that listens for RCON. A case uses it in place of the stub 'server'.
+# '/stub/rcon-password' holds the password of a case that expects a certain one.
+
+use strict;
+use warnings;
+use IO::Socket::INET;
+
+$| = 1;
+
+sub read_file {
+    open(my $file, '<', $_[0]) or die "server: $_[0]: $!\n";
+    local $/;
+    return <$file>;
+}
+
+sub answer {
+    my ($client, $id, $type, $text) = @_;
+    # The server splits an answer into packets of 4096 characters. An empty answer is one empty packet.
+    do {
+        my $part = substr($text, 0, 4096, '');
+        syswrite($client, pack('l< l< l< a* x2', length($part) + 10, $id, $type, $part));
+    } while (length $text);
+}
+
+my $properties = -f 'server.properties' ? read_file('server.properties') : '';
+my ($password) = $properties =~ /^rcon\.password=(.+)$/m;
+my ($port) = $properties =~ /^rcon\.port=(\d+)$/m;
+my ($address) = $properties =~ /^server-ip=(\S+)$/m;
+$password = read_file('/stub/rcon-password') if -f '/stub/rcon-password';
+
+my $socket;
+if ($properties =~ /^enable-rcon=true$/m && defined $password) {
+    $socket = IO::Socket::INET->new(LocalAddr => $address // '0.0.0.0', LocalPort => $port // 25575, Listen => 5, ReuseAddr => 1) or die "server: $!\n";
+}
+print "server: Done\n";
+sleep if !$socket;
+
+while (my $client = $socket->accept()) {
+    my $authenticated = 0;
+    # Like the real server, close the connection when a read does not return exactly one packet.
+    # The pause lets two packets of a client that does not wait for the answer arrive together.
+    while (select(undef, undef, undef, 0.05) == 0 && sysread($client, my $packet, 1460)) {
+        my ($length, $id, $type, $text) = unpack('l< l< l< Z*', $packet);
+        last if $length != length($packet) - 4;
+
+        if ($type == 3) {
+            $authenticated = $text eq $password;
+            answer($client, $authenticated ? $id : -1, 2, '');
+        } elsif ($type != 2) {
+            answer($client, $id, 0, sprintf('Unknown request %x', $type));
+        } elsif (!$authenticated) {
+            answer($client, -1, 2, '');
+        } elsif ($text eq 'help') {
+            answer($client, $id, 0, 'first' . '.' x 9000 . 'last');
+        } else {
+            answer($client, $id, 0, "ran <$text>");
+        }
+    }
+    close($client);
+}
