@@ -193,6 +193,9 @@ update_user_jvm_args() {
 }
 
 if [ "$(id -u)" = "0" ]; then
+    # Bash gets a stop signal alone here, and would go on with the start when the current command ends.
+    trap 'exit 130' INT TERM
+
     setup_minecraft_user
     setup_minecraft_directory
 
