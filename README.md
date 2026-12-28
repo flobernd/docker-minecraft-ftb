@@ -128,16 +128,12 @@ from the world. To remove the last file, name it in `/overlay/remove.txt`.
 ## Notes
 
 > [!WARNING]
-> The container does not start without a TTY. Please pass the `--tty`/`-t` switch (Docker) or use `tty: true` (Docker
-> Compose).
-
-> [!WARNING]
 > It is strongly recommended to set the `stop-timeout` (Docker) / `stop_grace_period` (Docker Compose) to at least `60` seconds to avoid
 > data loss when stopping the container.
 
 > [!NOTE]
-> It is recommended to pass the `--interactive`/`-i` switch (Docker) or use `stdin_open: true` (Docker Compose) to be able to use the
-> server console after attaching to the container.
+> The server console needs a terminal. To use it, pass the `-it` switches (Docker) or set `stdin_open: true` and
+> `tty: true` (Docker Compose), as in the examples above.
 >
 > `docker attach minecraft-ftb` opens the console, and `Ctrl-P` followed by `Ctrl-Q` leaves it. `Ctrl-C` stops the
 > server, and a restart policy like `unless-stopped` then starts it again.
