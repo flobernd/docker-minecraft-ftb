@@ -1,8 +1,12 @@
-name: CI
+name: Lint
 
 on: # yamllint disable-line rule:truthy
   pull_request:
     types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   hadolint:
@@ -11,14 +15,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Lint
         uses: reviewdog/action-hadolint@921946a7ebaaf08ac72607bad67209f4e52b5407 # v1.50.5
-        with:
+        with: &reviewdog
           reporter: github-pr-check
           filter_mode: nofilter
-          reviewdog_flags: '-fail-level=any'
+          fail_level: any
 
   shellcheck:
     name: ShellCheck
@@ -26,14 +30,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Lint
         uses: reviewdog/action-shellcheck@4c07458293ac342d477251099501a718ae5ef86e # v1.32.0
-        with:
-          reporter: github-pr-check
-          filter_mode: nofilter
-          reviewdog_flags: '-fail-level=any'
+        with: *reviewdog
 
   markdownlint:
     name: MarkdownLint
@@ -41,14 +42,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Lint
         uses: reviewdog/action-markdownlint@65d8587b89a93695a687949f88b4829c9c2a49b8 # v0.34.3
-        with:
-          reporter: github-pr-check
-          filter_mode: nofilter
-          reviewdog_flags: '-fail-level=any'
+        with: *reviewdog
 
   yamllint:
     name: YamlLint
@@ -56,14 +54,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Lint
-        uses: reviewdog/action-yamllint@f01d8a48fd8d89f89895499fca2cff09f9e9e8c0 # v1.21.0
-        with:
-          reporter: github-pr-check
-          filter_mode: nofilter
-          reviewdog_flags: '-fail-level=any'
+        uses: reviewdog/action-yamllint@884438037f62a3a1f821cb725a50a08e1e1af9b0 # v1.26.4
+        with: *reviewdog
 
   actionlint:
     name: ActionLint
@@ -71,11 +66,8 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Lint
         uses: reviewdog/action-actionlint@0d952c597ef8459f634d7145b0b044a9699e5e43 # v1.71.0
-        with:
-          reporter: github-pr-check
-          filter_mode: nofilter
-          reviewdog_flags: '-fail-level=any'
+        with: *reviewdog
