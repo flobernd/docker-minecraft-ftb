@@ -175,9 +175,6 @@ get_and_run_installer() {
     "${pack_installer}" --auto --force
     rm "${pack_installer}"
 
-    # Patch start script
-    patch_start_script || return $?
-
     # Adjust permissions for files in 'minecraft' directory
     if [ "$(id -u)" = "0" ]; then
         find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown minecraft:minecraft {} +
@@ -187,50 +184,21 @@ get_and_run_installer() {
 locate_start_script() {
     local path="/var/lib/minecraft"
 
-    if [ -f "${path}/start.sh" ]; then
-        echo "${path}/start.sh"
+    # With both files present, `start.sh` is a leftover of the installer that images before v1.3.4 used. It still
+    # launches the mod loader from before the upgrade that wrote `run.sh`.
+    if [ -f "${path}/run.sh" ]; then
+        echo "${path}/run.sh"
         return 0
     fi
 
-    if [ -f "${path}/run.sh" ]; then
-        echo "${path}/run.sh"
+    if [ -f "${path}/start.sh" ]; then
+        echo "${path}/start.sh"
         return 0
     fi
 
     echoerr "Failed to locate 'start.sh' or 'run.sh' script."
     echoerr "Please open an issue here: https://github.com/flobernd/docker-minecraft-ftb"
     return 1
-}
-
-patch_start_script() {
-    # We have to make sure the `start.sh` or `run.sh` script uses `exec` to launch the server.
-    # SIGINT and other signals would not be forwarded to the Java process otherwise.
-
-    local file
-    file=$(locate_start_script) || return $?
-
-    local regex='^("jre/.+/bin/java" .+ nogui.*)$'
-    local output=""
-    local success=false
-
-    while IFS="" read -r line || [ -n "${line}" ]
-    do
-        if [[ $line =~ $regex ]]; then
-            output+="exec "
-            success=true
-        fi
-
-        output+="${line}\n"
-    done < "${file}"
-
-    if [ "${success}" != true ]; then
-        echoerr "Failed to patch 'start.sh' or 'run.sh' script."
-        echoerr "Please open an issue here: https://github.com/flobernd/docker-minecraft-ftb"
-        return 1
-    fi
-
-    # shellcheck disable=SC2059
-    printf '%b' "${output}" > "${file}"
 }
 
 update_user_jvm_args() {
@@ -374,6 +342,17 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
     # Start modpack
 
     start_script=$(locate_start_script) || exit $?
+
+    # The FTB installer writes `start.sh` without the executable bit. With `--user`, an executable script can belong to
+    # another user, and chmod would fail on it.
+    if [ ! -x "${start_script}" ]; then
+        chmod +x "${start_script}"
+    fi
+
+    # These signals would end the shell of a start script while the server runs on. SIGQUIT asks Java for a thread dump,
+    # which it also prints when it starts with the signal ignored.
+    trap '' HUP QUIT
+
     # Make sure to use the correct start script for the installed modpack and version
     set -- "${start_script}" "${@:2}"
 
