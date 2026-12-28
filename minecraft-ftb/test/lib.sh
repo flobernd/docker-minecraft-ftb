@@ -69,6 +69,14 @@ wait_for_log() {
     done
 }
 
+wait_for_healthy() {
+    local deadline=$((SECONDS + 30))
+    until [ "$(docker inspect --format '{{.State.Health.Status}}' "${container}")" = "healthy" ]; do
+        [ "${SECONDS}" -lt "${deadline}" ] || fail "The container did not become healthy."
+        sleep 0.2
+    done
+}
+
 # $1 = expected exit code
 wait_for_exit() {
     local code
