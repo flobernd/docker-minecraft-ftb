@@ -46,50 +46,43 @@ check_tty() {
 }
 
 setup_minecraft_user() {
-    if [ "$(id -u)" != "0" ]; then
-        return 0
+    if [ "${UID}" -eq 0 ] || [ "${GID}" -eq 0 ]; then
+        echoerr "The '${ansi_b}UID${ansi_rst}' and '${ansi_b}GID${ansi_rst}' variables cannot be '0', because the server must not run as 'root'."
+        return 1
     fi
 
-    requires_chown=false
-    target_group_name="minecraft"
-    target_user_name="minecraft"
+    # `--non-unique` allows ids that Debian uses itself, for example '100' of the group 'users'.
 
-    if getent group "${GID}" > /dev/null 2>&1; then
-        group_name=$(getent group "${GID}" | cut -d: -f1)
-        
-        if [ "${group_name}" != "${target_group_name}" ]; then
-            echoerr "The group with GID '${ansi_g}${GID}${ansi_rst}' and name '${ansi_b}${group_name}${ansi_rst}' can not be used as the 'minecraft' group."
-            return 1
-        fi
-    else
-        requires_chown=true
+    if ! getent group minecraft > /dev/null; then
         groupadd \
             --gid "${GID}" \
+            --non-unique \
             --system \
-            "${target_group_name}"
+            minecraft
     fi
 
-    if getent passwd "${UID}" > /dev/null 2>&1; then
-        user_name=$(getent passwd "${UID}" | cut -d: -f1)
-        
-        if [ "${user_name}" != "${target_user_name}" ]; then
-            echoerr "The user with UID '${ansi_g}${UID}${ansi_rst}' and name '${ansi_b}${user_name}${ansi_rst}' can not be used as the 'minecraft' user."
-            return 1
-        fi
-    else
-        requires_chown=true
+    if ! getent passwd minecraft > /dev/null; then
         useradd \
             --gid "${GID}" \
             --home-dir /var/lib/minecraft \
-            --no-create-home \
+            --non-unique \
             --system \
             --uid "${UID}" \
-            "${target_user_name}"
+            minecraft
+    fi
+}
+
+setup_minecraft_directory() {
+    # Docker creates a missing directory as 'root' and lets each user of the host read it. A directory with another
+    # owner keeps its mode, because the user can have chosen it.
+    if [ -O /var/lib/minecraft ]; then
+        chmod 0700 /var/lib/minecraft
     fi
 
-    if [ $requires_chown = true ]; then
-        chown -R minecraft:minecraft /var/lib/minecraft
-    fi
+    # Backup tools read a file again when its change time is new, so files with the right owner stay untouched.
+    # `-h` keeps the change inside the volume, because a link can point to a file outside of it.
+    find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown -h minecraft:minecraft {} + \
+        || echoinfo "The owner of some files could not be changed, for example of a file that is mounted read-only."
 }
 
 # $1 = modpack id
@@ -147,12 +140,6 @@ get_and_run_installer() {
     local pack_url="https://api.feed-the-beast.com/v1/modpacks/public/modpack/${1}/${2}/server/${architecture}"
     local pack_installer="/var/lib/minecraft/serverinstall_${1}_${2}"
 
-    # Adjust permissions for 'minecraft' directory
-    if [ "$(id -u)" = "0" ]; then
-        find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown minecraft:minecraft {} +
-        chmod 0700 /var/lib/minecraft
-    fi
-
     # Download the installer
     local content_type
     content_type=$(curl --fail --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 --no-progress-meter -w '%{content_type}' -o "${pack_installer}" "${pack_url}") || return $?
@@ -174,11 +161,6 @@ get_and_run_installer() {
     # Install- or update the modpack
     "${pack_installer}" --auto --force
     rm "${pack_installer}"
-
-    # Adjust permissions for files in 'minecraft' directory
-    if [ "$(id -u)" = "0" ]; then
-        find /var/lib/minecraft \( ! -user minecraft -o ! -group minecraft \) -exec chown minecraft:minecraft {} +
-    fi
 }
 
 locate_start_script() {
@@ -210,10 +192,30 @@ update_user_jvm_args() {
     printf "%s" "${USER_JVM_ARGS}" | xargs -n 1 printf "%s\n" >> /var/lib/minecraft/user_jvm_args.txt
 }
 
+if [ "$(id -u)" = "0" ]; then
+    # Bash gets a stop signal alone here, and would go on with the start when the current command ends.
+    trap 'exit 130' INT TERM
+
+    setup_minecraft_user
+    setup_minecraft_directory
+
+    # The server can change each file in the volume, so 'root' runs nothing from it and writes nothing to it. The
+    # environment stays as it is, because the second run of this script reads its variables.
+    export HOME=/var/lib/minecraft
+    # With `--no-new-privs`, no program with a setuid bit, such as `su`, gives the server or a mod another user.
+    exec setpriv --reuid=minecraft --regid=minecraft --init-groups --no-new-privs "$0" "$@"
+fi
+
+# A start script can run Java as the child of a shell, so the stop signal has to go to the whole process group. SIGTERM
+# becomes SIGINT, because a shell waits for Java after SIGINT and ends at once on SIGTERM, before the server has saved.
+# dumb-init starts after the change of the user, because `root` may lack the capability to signal another user.
+if [ "$(cat "/proc/${PPID}/comm" 2> /dev/null)" != "dumb-init" ]; then
+    exec dumb-init --rewrite 15:2 -- "$0" "$@"
+fi
+
 if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.sh" ]; then
     check_tty
     check_environment
-    setup_minecraft_user
 
     manifest_found=false
     local_pack_id=0
@@ -328,9 +330,6 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
 
     if [ ! -f eula.txt ] && [ "${ACCEPT_MOJANG_EULA:=0}" == 1 ]; then
         printf "eula=true\n" > eula.txt
-        if [ "$(id -u)" = "0" ]; then
-            chown minecraft:minecraft eula.txt
-        fi
     fi
 
     # Set- or update JVM arguments in `user_jvm_args.txt`
@@ -358,11 +357,4 @@ if [ "$1" = "/var/lib/minecraft/start.sh" ] || [ "$1" = "/var/lib/minecraft/run.
             "version '${ansi_b}${local_version_name}${ansi_rst}' [${ansi_g}${local_version_id}${ansi_rst}]"
 fi
 
-if [ "$(id -u)" = "0" ]; then
-    # Execute command as the 'minecraft' user
-    exec setpriv --reuid=minecraft --regid=minecraft --init-groups --reset-env "$@"
-else
-    # Already running as non-root, just execute the command
-    exec "$@"
-fi
-
+exec "$@"

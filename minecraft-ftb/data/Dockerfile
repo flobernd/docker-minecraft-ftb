@@ -34,9 +34,7 @@ COPY docker-entrypoint.sh docker-healthcheck.sh /usr/local/bin/
 # The start period covers the installation of a large modpack and the boot of the server. The first success ends it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30m --retries=3 \
     CMD ["docker-healthcheck.sh"]
-# A start script can run Java as the child of a shell, so the stop signal has to go to the whole process group. SIGTERM
-# becomes SIGINT, because a shell waits for Java after SIGINT and ends at once on SIGTERM, before the server has saved.
-ENTRYPOINT ["dumb-init", "--rewrite", "15:2", "--", "docker-entrypoint.sh"]
+ENTRYPOINT ["docker-entrypoint.sh"]
 
 WORKDIR /var/lib/minecraft
 
