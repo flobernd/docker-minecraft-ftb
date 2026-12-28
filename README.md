@@ -117,16 +117,28 @@ Default: `0`.
 
 Optional, user-defined JVM arguments.
 
+The container adds them to the arguments of the modpack, and they win where both set the same option. This works with
+each modpack. The container changes no file for it, so the values of the modpack apply again when you remove the option.
+
 Use the `-Xms` switch to configure the minimum amount of memory used by the JVM. `-Xms1G` sets the minimum amount of memory to 1 GB.
 The `M` suffix can be used to specify the amount of memory in megabytes instead of gigabytes.
 
-Use the `-Xmx` switch to configure the maximum amount of memory used by the JVM. `-Xms4G` sets the maximum amount of memory to 4 GB.
+Use the `-Xmx` switch to configure the maximum amount of memory used by the JVM. `-Xmx4G` sets the maximum amount of memory to 4 GB.
 The `M` suffix can be used to specify the amount of memory in megabytes instead of gigabytes.
 
-To specify multiple arguments, combine them with spaces: `-Xms1G -Xmx4G`.
+To specify multiple arguments, combine them with spaces: `-Xms1G -Xmx4G`. Put quotes around a value that contains a
+space: `-e 'USER_JVM_ARGS=-Xmx4G -Dname="My Server"'`.
 
-> [!WARNING]
-> Using this option causes the `user_jvm_args.txt` file to be overwritten when the container is started.
+> [!NOTE]
+> Java gets the arguments through the environment variable `_JAVA_OPTIONS` and prints them at the start of the server
+> (`Picked up _JAVA_OPTIONS: ...`). This variable has a few limits:
+>
+> - `-Xss` does not reach the thread that Java names `main`. It does reach the `Server thread`, which runs the game.
+> - `-XX:MaxRAMPercentage` has no effect, because each modpack sets `-Xmx`. Use `-Xmx` instead.
+> - An option such as `--add-opens` needs an `=` before its value: `--add-opens=java.base/java.lang=ALL-UNNAMED`.
+> - Java 8, which most modpacks for Minecraft 1.16.5 or older use, reads 1023 characters at most. The container stops
+>   with an error when the value is longer.
+> - Options of the `java` command itself, such as `-server` or `@file`, stop the server with `Unrecognized option`.
 
 Default: *none*
 
