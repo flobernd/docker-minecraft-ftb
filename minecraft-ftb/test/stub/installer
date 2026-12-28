@@ -1,0 +1,33 @@
+#!/bin/bash
+
+# Stands in for the FTB server installer. It leaves the same kinds of files behind, with the same modes.
+
+set -e
+
+# Without these options, the original asks questions and refuses a folder with other files.
+if [ "$*" != "--auto --force" ]; then
+    echo "installer: unexpected options: $*"
+    exit 1
+fi
+
+IFS=_ read -r _ pack_id version_id <<< "$(basename "$0")"
+
+if [ -f /stub/installer-fails ]; then
+    echo "partial" > partial.jar
+    echo "installer: a download failed"
+    exit 1
+fi
+
+echo "installer: installing version ${version_id} as uid $(id -u)"
+
+mkdir -p config jre/21/bin mods
+echo "version=${version_id}" > config/pack.toml
+echo "version=${version_id}" > mods/pack.jar
+cp /stub/server jre/21/bin/java
+chmod 0755 jre/21/bin/java
+
+# shellcheck disable=SC1091
+source /stub/loader
+
+printf '{"id": %s, "name": "Pack", "versionName": "%s.0", "versionId": %s}\n' \
+    "${pack_id}" "${version_id}" "${version_id}" > .manifest.json

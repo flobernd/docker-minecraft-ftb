@@ -1,0 +1,33 @@
+#!/usr/bin/perl
+
+# Stands in for Java with a Minecraft server: checks the EULA, listens on the port and saves on SIGINT.
+
+use strict;
+use warnings;
+use IO::Socket::INET;
+
+$| = 1;
+
+my $eula = '';
+if (open(my $file, '<', 'eula.txt')) {
+    local $/;
+    $eula = <$file>;
+}
+if ($eula !~ /^eula=true/m) {
+    open(my $file, '>', 'eula.txt') or die "server: eula.txt: $!\n";
+    print $file "eula=false\n";
+    print "server: You need to agree to the EULA in order to run the server.\n";
+    exit 0;
+}
+
+$SIG{INT} = sub {
+    print "server: saved the world\n";
+    exit 130;
+};
+
+print "server: started as uid $< with @ARGV\n";
+my $socket = IO::Socket::INET->new(LocalPort => 25565, Listen => 5, ReuseAddr => 1) or die "server: $!\n";
+print "server: Done\n";
+while (1) {
+    my $client = $socket->accept();
+}
